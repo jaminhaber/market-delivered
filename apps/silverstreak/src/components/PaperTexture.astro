@@ -57,7 +57,8 @@ const { fixed = false } = Astro.props;
       float fine = grain(floor(point)) - 0.5;
       float pulp = noise(point / 2.8 + vec2(31.0, 17.0)) - 0.5;
       float tone = (fine * 0.032 + pulp * 0.018) * 1.1;
-      gl_FragColor = vec4(vec3(step(0.0, tone)), abs(tone));
+      // Match the canvas compositor's premultiplied alpha format.
+      gl_FragColor = vec4(vec3(max(tone, 0.0)), abs(tone));
     }
   `;
 
@@ -66,7 +67,7 @@ const { fixed = false } = Astro.props;
       antialias: false,
       depth: false,
       failIfMajorPerformanceCaveat: true,
-      premultipliedAlpha: false,
+      premultipliedAlpha: true,
       preserveDrawingBuffer: true,
     });
     if (!gl) return;
