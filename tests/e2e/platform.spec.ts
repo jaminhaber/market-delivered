@@ -836,13 +836,22 @@ test('administrator email settings remain encrypted and produce business-specifi
     registerMcp,
   );
   const originalFetch = globalThis.fetch;
-  const messages: { from: string; reply_to: string; text: string }[] = [];
+  const messages: {
+    from: string;
+    reply_to: string;
+    text: string;
+    to: string;
+  }[] = [];
   const keys: string[] = [];
+  let failEmail = false;
   globalThis.fetch = async (url, options) => {
     expect(String(url)).toBe('https://api.resend.com/emails');
     messages.push(JSON.parse(String(options?.body)));
     keys.push(new Headers(options?.headers).get('authorization') || '');
-    return Response.json({ id: randomUUID() });
+    return Response.json(
+      { id: randomUUID() },
+      { status: failEmail ? 503 : 200 },
+    );
   };
   try {
     for (const record of records) {
@@ -873,6 +882,69 @@ test('administrator email settings remain encrypted and produce business-specifi
     expect(adminLink.origin).toBe(adminOrigin);
     expect(adminLink.pathname).toMatch(/^\/admin\/auth\/reset-password\//);
     expect(keys.at(-1)).toBe('Bearer platform-provider-key');
+
+    const [record] = records;
+    const headers = { origin: record!.origin, 'x-network-id': record!.id };
+    const inviteRequest = {
+      method: 'POST' as const,
+      url: '/trpc/admin.emailInvite',
+      headers,
+      payload: { email: `invite-${randomUUID()}@example.test`, role: 'driver' },
+    };
+    const messageCount = messages.length;
+    expect((await server.inject(inviteRequest)).statusCode).toBe(401);
+    expect(messages).toHaveLength(messageCount);
+    const signIn = await server.inject({
+      method: 'POST',
+      url: '/api/auth/sign-in/email',
+      headers,
+      payload: { email, password },
+    });
+    expect(signIn.statusCode, signIn.body).toBe(200);
+    const authenticatedInvite = {
+      ...inviteRequest,
+      cookies: Object.fromEntries(
+        signIn.cookies.map(({ name, value }) => [name, value]),
+      ),
+    };
+    const sent = await server.inject(authenticatedInvite);
+    expect(sent.statusCode, sent.body).toBe(200);
+    const invitation = sent.json().result.data;
+    expect(invitation).toMatchObject({
+      ...inviteRequest.payload,
+      emailStatus: 'accepted',
+    });
+    expect(invitation).not.toHaveProperty('token');
+    expect(keys.at(-1)).toBe('Bearer ' + record!.key);
+    expect(messages.at(-1)!.to).toBe(inviteRequest.payload.email);
+    const link = new URL(messages.at(-1)!.text.split('\n\n')[1]!);
+    expect(link.origin).toBe(record!.origin);
+    expect(link.pathname).toBe('/account');
+    const [saved] = await db
+      .select()
+      .from(invitations)
+      .where(eq(invitations.id, invitation.id));
+    expect(saved).toMatchObject({
+      networkId: record!.id,
+      tokenHash: createHash('sha256')
+        .update(link.searchParams.get('invite')!)
+        .digest('hex'),
+      revokedAt: null,
+    });
+
+    failEmail = true;
+    const failedEmail = `invite-failed-${randomUUID()}@example.test`;
+    const failed = await server.inject({
+      ...authenticatedInvite,
+      payload: { ...inviteRequest.payload, email: failedEmail },
+    });
+    // tRPC maps provider failures to an actionable response for the form.
+    expect(failed.statusCode, failed.body).toBe(502);
+    const [revoked] = await db
+      .select()
+      .from(invitations)
+      .where(eq(invitations.email, failedEmail));
+    expect(revoked?.revokedAt).toBeInstanceOf(Date);
   } finally {
     globalThis.fetch = originalFetch;
     await server.close();
@@ -1276,20 +1348,22 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     await expect(
       page.getByRole('region', { name: 'Users', exact: true }),
     ).not.toContainText(owner.email);
-    await page.getByText('Create an invitation', { exact: true }).click();
+    await page.getByText('Invite someone', { exact: true }).click();
     const inviteForm = page.getByRole('form', {
-      name: 'Create invitation',
+      name: 'Email an invitation',
       exact: true,
     });
     await inviteForm
       .getByLabel('Email', { exact: true })
       .fill(`invited-${randomUUID()}@example.test`);
     await inviteForm
-      .getByRole('button', { name: 'Create invitation', exact: true })
+      .getByRole('button', { name: 'Send invitation', exact: true })
       .click();
     await expect(
-      page.getByLabel('Invitation link', { exact: true }),
-    ).toHaveValue(new RegExp(silverOrigin + '/account\\?invite='));
+      page
+        .getByRole('alert')
+        .filter({ hasText: 'Invitation email delivery requires' }),
+    ).toBeVisible();
     await db.insert(driverProfiles).values({
       networkId: silverId,
       userId: person.id,

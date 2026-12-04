@@ -20,7 +20,7 @@ registered per network. See `.env.example` for the backend's environment variabl
 
 ## First administrator and business
 
-Set `ADMIN_BOOTSTRAP_PASSWORD` in the shell to a new 12–128 character password:
+Set `ADMIN_BOOTSTRAP_PASSWORD` in the shell to a new 8–128 character password:
 
 ```sh
 npm run admin:bootstrap -- owner@example.com

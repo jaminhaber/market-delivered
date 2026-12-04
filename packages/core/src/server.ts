@@ -148,7 +148,7 @@ export async function createServer(
         surface: 'business',
         cookiePrefix: `md-business-${network.id}`,
       });
-      return { network, auth };
+      return { network, auth, email };
     }
     server.route({
       method: ['GET', 'POST'],
@@ -164,7 +164,7 @@ export async function createServer(
         router: appRouter,
         maxBatchSize: RPC_BATCH_LIMIT,
         createContext: async ({ req }: { req: FastifyRequest }) => {
-          const { network, auth } = await requestAuth(req.headers);
+          const { network, auth, email } = await requestAuth(req.headers);
           const current = await auth.api.getSession({
             headers: fromNodeHeaders(req.headers),
           });
@@ -176,6 +176,7 @@ export async function createServer(
             network,
             googleMapsKey: config.googleMapsKey,
             images: config.images,
+            email,
             oauthOrigin: config.adminOrigin,
             actor:
               current && access

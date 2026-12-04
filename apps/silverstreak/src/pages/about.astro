@@ -1,15 +1,14 @@
 ---
-import Button from '../components/Button.astro';
 import Site from '../layouts/Site.astro';
 ---
 
 <Site title="About us — Silverstreak">
-  <section class="story" aria-labelledby="story-title">
+  <section class="story" aria-label="About Silverstreak Produce">
     <div class="story-copy">
-      <h1 id="story-title">
+      <p>
         Silverstreak Produce is a farmers market and local produce delivery
         service.
-      </h1>
+      </p>
       <p>
         We know it's not always easy to get to the farmers market. But rather
         than miss your opportunity for local produce, let us bring it to you :)
@@ -24,34 +23,13 @@ import Site from '../layouts/Site.astro';
         dependable and labor free channel for selling their goods.
       </p>
       <p>- Harrison and Parker</p>
-      <Button href="/order">Order now</Button>
     </div>
   </section>
 </Site>
 
 <style>
-  @font-face {
-    font-family: 'Biro Script';
-    src: url('/fonts/Biro_Script_reduced.otf') format('opentype');
-    font-style: normal;
-    font-weight: 400;
-    font-display: swap;
-  }
-
   .story-copy {
     max-width: 900px;
-  }
-
-  .story-copy h1,
-  .story-copy > p {
-    font-family: 'Biro Script', cursive;
-  }
-
-  .story-copy h1 {
-    font-size: clamp(40px, 5vw, 56px);
-    font-weight: 400;
-    letter-spacing: normal;
-    text-transform: none;
   }
 
   .story-copy > p {

@@ -1,5 +1,7 @@
 import { networkValues } from './network-scope.js';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import { eq } from 'drizzle-orm';
 import {
   createDatabase,
@@ -16,26 +18,51 @@ import {
 if (process.env.NODE_ENV === 'production')
   throw new Error('Demo seeding is disabled in production.');
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
-const { db: rootDb, pool } = createDatabase(process.env.DATABASE_URL);
+const silverLake = process.argv[2] === '--silver-lake';
 const slug = process.argv[2];
-const [network] = slug
-  ? await rootDb.select().from(networks).where(eq(networks.slug, slug))
-  : [];
+const target = new URL(process.env.DATABASE_URL);
+if (
+  silverLake &&
+  !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)
+)
+  throw new Error('The Silver Lake seed requires a local database.');
+const silverstreakNetworkId = silverLake
+  ? parseEnv(
+      readFileSync(
+        new URL('../../../apps/silverstreak/.env', import.meta.url),
+        'utf8',
+      ),
+    ).SILVERSTREAK_NETWORK_ID
+  : undefined;
+if (silverLake && !silverstreakNetworkId)
+  throw new Error(
+    'Set SILVERSTREAK_NETWORK_ID in apps/silverstreak/.env first.',
+  );
+const { db: rootDb, pool } = createDatabase(process.env.DATABASE_URL);
+const [network] = silverstreakNetworkId
+  ? await rootDb
+      .select()
+      .from(networks)
+      .where(eq(networks.id, silverstreakNetworkId))
+  : slug
+    ? await rootDb.select().from(networks).where(eq(networks.slug, slug))
+    : [];
 if (!network || network.deletedAt) {
   await pool.end();
   throw new Error(
-    'Create a network first, then use npm run db:seed -- network-slug',
+    silverLake
+      ? 'The configured SilverStreak network was not found in the local database.'
+      : 'Create a network first, then use npm run db:seed -- network-slug',
   );
 }
 const db = networkDatabase(rootDb, network.id, '');
 function demoId(key: string) {
   const hex = createHash('sha256')
-    .update(`${network!.id}:${key}`)
+    .update(`${network!.id}:${silverLake ? 'silver-lake:' : ''}${key}`)
     .digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
-const farmIds = [demoId('farm-1'), demoId('farm-2'), demoId('farm-3')] as const;
-const items = [
+const ojaiItems = [
   [
     'Heirloom tomatoes',
     'Sun-ripened, colorful, and full of summer flavor.',
@@ -145,26 +172,82 @@ const items = [
     2,
   ],
 ] as const;
+const items = silverLake
+  ? ([
+      [
+        'Rainbow carrots',
+        'Sweet, crunchy carrots.',
+        'Vegetables',
+        'bunch',
+        350,
+        24,
+        0,
+      ],
+      ['Lacinato kale', 'Dark leafy kale.', 'Vegetables', 'bunch', 325, 18, 0],
+      [
+        'Watermelon radishes',
+        'Crisp radishes with pink centers.',
+        'Vegetables',
+        'bunch',
+        400,
+        14,
+        0,
+      ],
+      [
+        'Satsuma mandarins',
+        'Sweet, easy-peeling citrus.',
+        'Fruit',
+        'lb',
+        425,
+        25,
+        1,
+      ],
+      ['Navel oranges', 'Juicy, seedless oranges.', 'Fruit', 'lb', 350, 30, 1],
+      [
+        'Fuyu persimmons',
+        'Sweet persimmons with firm flesh.',
+        'Fruit',
+        'lb',
+        500,
+        16,
+        1,
+      ],
+      [
+        'Butter lettuce',
+        'Tender, mild lettuce.',
+        'Vegetables',
+        'each',
+        325,
+        14,
+        2,
+      ],
+      [
+        'Flat-leaf parsley',
+        'Fresh, fragrant parsley.',
+        'Herbs',
+        'bunch',
+        250,
+        12,
+        2,
+      ],
+      ['Rosemary', 'Woodsy sprigs for roasting.', 'Herbs', 'bunch', 250, 10, 2],
+    ] as const)
+  : ojaiItems;
+const location = silverLake ? 'Southern California (sample)' : 'Ojai, CA';
+const farmNames = silverLake
+  ? ['Demo Greens Farm', 'Demo Citrus Orchard', 'Demo Herb Garden']
+  : ['Willow Creek Farm', 'Sunstone Orchard', 'Little Sprout Gardens'];
+const seedFarms = farmNames.map((name, index) => ({
+  id: demoId(`farm-${index + 1}`),
+  name,
+  location,
+}));
 try {
   await db.transaction(async (tx) => {
     await tx
       .insert(farms)
-      .values(
-        networkValues(tx, [
-          { id: farmIds[0], name: 'Willow Creek Farm', location: 'Ojai, CA' },
-          {
-            id: farmIds[1],
-            name: 'Sunstone Orchard',
-            location: 'Ojai, CA',
-          },
-          {
-            id: farmIds[2],
-            name: 'Little Sprout Gardens',
-            location: 'Ojai, CA',
-          },
-        ]),
-      )
-      .onConflictDoUpdate({ target: farms.id, set: { location: 'Ojai, CA' } });
+      .values(networkValues(tx, seedFarms))
+      .onConflictDoUpdate({ target: farms.id, set: { location } });
     await tx
       .insert(produce)
       .values(
@@ -184,7 +267,7 @@ try {
               i,
             ) => ({
               id: demoId(`produce-${i}`),
-              farmId: farmIds[farm],
+              farmId: seedFarms[farm]!.id,
               name,
               description,
               category,
@@ -203,7 +286,7 @@ try {
     // https://www.ojaicommunityfarmersmarket.com/location
     // https://www.ojaicommunityfarmersmarket.com/faqs-1-1 (Thanksgiving closure)
     // https://www.ojairotie.com/journal/farmers-market
-    const schedules = [
+    const ojaiSchedules = [
       {
         key: '000000000010',
         name: 'Ojai Community Farmers Market',
@@ -221,6 +304,35 @@ try {
         closes: 13,
       },
     ];
+    // Silver Lake hours from LA County. Echo Park and Atwater hours from Food Access LA.
+    const schedules = silverLake
+      ? [
+          {
+            key: 'silver-lake',
+            name: 'Silver Lake Farmers Market',
+            address: '3700 Sunset Blvd., Los Angeles, CA 90026',
+            weekday: 6,
+            opens: 8,
+            closes: 13.5,
+          },
+          {
+            key: 'echo-park',
+            name: 'Echo Park Farmers Market',
+            address: '1146 Logan St., Los Angeles, CA 90026',
+            weekday: 5,
+            opens: 15,
+            closes: 19.5,
+          },
+          {
+            key: 'atwater-village',
+            name: 'Atwater Village Farmers Market',
+            address: '3528 Larga Ave., Los Angeles, CA 90039',
+            weekday: 0,
+            opens: 9,
+            closes: 14,
+          },
+        ]
+      : ojaiSchedules;
     for (const schedule of schedules) {
       const marketId = demoId(`market-${schedule.key}`);
       const scheduleId = demoId(`schedule-${schedule.key}`);
@@ -276,7 +388,9 @@ try {
   });
   await runMarketRunsJob(db, 'cli');
   console.log(
-    'Ojai seed ready: 3 fictional source vendors, 12 produce items, and recurring Thursday/Sunday market schedules. Booked runs and existing inventory preserved.',
+    silverLake
+      ? 'Silver Lake seed ready: 3 recurring markets and 9 sample produce items. Existing orders and inventory preserved.'
+      : 'Ojai seed ready: 3 fictional source vendors, 12 produce items, and recurring Thursday/Sunday market schedules. Booked runs and existing inventory preserved.',
   );
 } finally {
   await pool.end();

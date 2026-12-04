@@ -5,9 +5,17 @@ import { randomUUID } from 'node:crypto';
 import Site from '../layouts/Site.astro';
 import { marketApi, messageFor, money, dateLabel } from '../server/market';
 import { publicInventory } from '../server/inventory';
+import { previewEnabled, previewProfile } from '../preview/mode';
+import { previewDeliveryDetails, previewOrderCatalog } from '../preview/order';
 Astro.response.headers.set('Cache-Control', 'no-store');
 type Api = ReturnType<typeof marketApi>;
-let me: Awaited<ReturnType<Api['me']['query']>> = null;
+type Account = NonNullable<Awaited<ReturnType<Api['me']['query']>>>;
+type DeliveryDetails = Pick<
+  NonNullable<Account['customer']>,
+  keyof typeof previewDeliveryDetails
+>;
+let me: { name: string; customer: DeliveryDetails | null } | null = null;
+const mockCatalog = previewEnabled ? previewOrderCatalog() : null;
 let runs: Awaited<ReturnType<Api['markets']['runs']['query']>> = [];
 let inventory: Awaited<ReturnType<typeof publicInventory>>['inventory'] = [];
 let error = '';
@@ -16,8 +24,18 @@ let requestId: string = randomUUID();
 let reviewing = false;
 const quantities = new Map<string, number>();
 try {
-  const api = marketApi(Astro);
-  if (Astro.request.headers.has('cookie')) me = await api.me.query();
+  const api = previewEnabled ? null : marketApi(Astro);
+  if (previewEnabled) {
+    me = {
+      name: previewProfile.name,
+      customer:
+        Astro.url.searchParams.get('profile') === 'complete'
+          ? previewDeliveryDetails
+          : null,
+    };
+  } else if (api && Astro.request.headers.has('cookie')) {
+    me = await api.me.query();
+  }
   if (!me && Astro.request.method === 'POST')
     return Astro.redirect('/account', 303);
   if (me) {
@@ -31,10 +49,12 @@ try {
           quantities.set(key.slice('quantity:'.length), Number(value));
       }
     }
-    runs = await api.markets.runs.query();
+    runs = api ? await api.markets.runs.query() : mockCatalog!.runs;
     selectedId ||= runs[0]?.id || '';
     if (selectedId && runs.some((run) => run.id === selectedId))
-      inventory = await api.markets.inventory.query({ id: selectedId });
+      inventory = api
+        ? await api.markets.inventory.query({ id: selectedId })
+        : mockCatalog!.inventory.filter((item) => item.runId === selectedId);
     if (form && form.get('intent') !== 'edit') {
       const items = [...quantities]
         .filter(([, quantity]) => quantity !== 0)
@@ -59,6 +79,8 @@ try {
         }
       }
       if (form.get('intent') === 'place') {
+        if (!api)
+          throw new Error('Order placement is disabled in the preview.');
         await api.orders.place.mutate({ runId: selectedId, requestId, items });
         return Astro.redirect('/orders?placed=1', 303);
       }
@@ -73,7 +95,19 @@ try {
 } catch (problem) {
   error = messageFor(problem);
 }
+const farms = new Map<string, typeof inventory>();
+for (const item of inventory) {
+  const farm = item.source.trim() || 'Other growers';
+  const items = farms.get(farm) ?? [];
+  items.push(item);
+  farms.set(farm, items);
+}
+const today = new Date();
 const selected = runs.find((run) => run.id === selectedId);
+const marketTabs = runs.slice(0, 3);
+if (selected && !marketTabs.includes(selected)) marketTabs[2] = selected;
+const showReviewButton =
+  !!me && !reviewing && !!runs.length && !!inventory.length;
 const lines = inventory
   .filter((item) => (quantities.get(item.id) || 0) > 0)
   .map((item) => ({ ...item, selectedQuantity: quantities.get(item.id)! }));
@@ -104,7 +138,7 @@ const deliveryReady =
         )}
       </header>
     )}
-    {error && (
+    {error && !showReviewButton && (
       <p class="shop-notice" role="alert">
         {error}
       </p>
@@ -198,7 +232,7 @@ const deliveryReady =
             type="submit"
             name="intent"
             value="place"
-            disabled={!deliveryReady}
+            disabled={!deliveryReady || previewEnabled}
           >
             Confirm and place order <ArrowUpRight />
           </Button>
@@ -209,28 +243,38 @@ const deliveryReady =
         <nav
           class="market-tabs"
           aria-label="Market dates"
-          style={`--market-count: ${Math.min(runs.length, 3)}`}
+          style={`--market-count: ${marketTabs.length}`}
         >
-          {runs.map((run, index) => (
-            <a
-              class="market-tab"
-              href={`/order?market=${encodeURIComponent(run.id)}`}
-              aria-current={run.id === selectedId ? 'page' : undefined}
-              aria-label={`${index === 0 ? 'Next market: ' : ''}${run.marketName} — ${dateLabel(run.startsAt, run.timezone)}`}
-            >
-              <span class="market-tab-label">
-                {index === 0 ? 'Next market' : 'Upcoming market'}
-              </span>
-              <time datetime={run.startsAt}>
-                {new Intl.DateTimeFormat('en-US', {
-                  weekday: 'short',
-                  month: 'short',
-                  day: 'numeric',
-                  timeZone: run.timezone,
-                }).format(new Date(run.startsAt))}
-              </time>
-            </a>
-          ))}
+          {marketTabs.map((run) => {
+            const formatDate = new Intl.DateTimeFormat('en-US', {
+              weekday: 'long',
+              month: 'short',
+              day: 'numeric',
+              timeZone: run.timezone,
+            });
+            const startsAt = new Date(run.startsAt);
+            const localDate = new Intl.DateTimeFormat('en-US', {
+              dateStyle: 'short',
+              timeZone: run.timezone,
+            });
+            const label =
+              localDate.format(startsAt) === localDate.format(today)
+                ? 'Today’s market'
+                : 'Upcoming market';
+            return (
+              <a
+                class="market-tab"
+                href={`/order?market=${encodeURIComponent(run.id)}${previewEnabled ? `&profile=${deliveryReady ? 'complete' : 'incomplete'}` : ''}`}
+                aria-current={run.id === selectedId ? 'page' : undefined}
+                aria-label={`${label}: ${run.marketName} — ${dateLabel(run.startsAt, run.timezone)}`}
+              >
+                <span class="market-tab-label">{label}:</span>{' '}
+                <time datetime={run.startsAt}>
+                  {formatDate.format(startsAt)}
+                </time>
+              </a>
+            );
+          })}
         </nav>
         {selected && (
           <header class="market-details">
@@ -242,71 +286,93 @@ const deliveryReady =
           </header>
         )}
         {inventory.length ? (
-          <form method="post" class="shop-form">
+          <form method="post" class="shop-form market-catalog">
             <input type="hidden" name="runId" value={selectedId} />
             <input type="hidden" name="requestId" value={requestId} />
             <div class="catalog">
-              {inventory.map((item) => (
-                <article
-                  class:list={[
-                    'catalog-item',
-                    { 'has-image': item.image, 'browse-only': !me },
-                  ]}
-                >
-                  {item.image && (
-                    <img
-                      class="produce-photo"
-                      src={item.image.card}
-                      alt={item.image.altText || item.name}
-                      width="320"
-                      height="240"
-                      loading="lazy"
-                      decoding="async"
-                    />
-                  )}
-                  <div class="produce-description">
-                    <p class="small-label">{item.source}</p>
-                    <h2>{item.name}</h2>
-                    <p>{item.description}</p>
-                    <p class="produce-price">
-                      {money(item.priceCents)} / {item.unit}
-                    </p>
-                    {!me && item.availableQuantity <= 0 && (
-                      <span class="stock-note">Sold out</span>
-                    )}
-                  </div>
-                  {me && (
-                    <label class="produce-quantity">
-                      <span>Quantity</span>
-                      <input
-                        type="number"
-                        aria-label={`Quantity for ${item.name}`}
-                        name={'quantity:' + item.id}
-                        min="0"
-                        max={Math.min(1000, item.availableQuantity)}
-                        value={quantities.get(item.id) || 0}
-                        disabled={item.availableQuantity <= 0}
-                      />
-                      {item.availableQuantity <= 0 && (
-                        <span class="stock-note">Sold out</span>
+              {[...farms].map(([farm, items]) => (
+                <section class="catalog-farm">
+                  <h2>{farm}</h2>
+                  {items.map((item) => (
+                    <article
+                      class:list={[
+                        'catalog-item',
+                        { 'has-image': item.image, 'browse-only': !me },
+                      ]}
+                    >
+                      {item.image && (
+                        <img
+                          class="produce-photo"
+                          src={item.image.card}
+                          alt={item.image.altText || item.name}
+                          width="160"
+                          height="160"
+                          loading="lazy"
+                          decoding="async"
+                        />
                       )}
-                    </label>
-                  )}
-                </article>
+                      <div class="produce-description">
+                        <h3>{item.name}</h3>
+                        <p class="produce-price">
+                          {money(item.priceCents)} / {item.unit}
+                        </p>
+                        {item.description && <p>{item.description}</p>}
+                        {!me && item.availableQuantity <= 0 && (
+                          <span class="stock-note">Sold out</span>
+                        )}
+                      </div>
+                      {me && (
+                        <label class="produce-quantity">
+                          <span>Quantity</span>
+                          <input
+                            type="number"
+                            aria-label={`Quantity for ${item.name}`}
+                            name={'quantity:' + item.id}
+                            min="0"
+                            max={Math.min(1000, item.availableQuantity)}
+                            value={quantities.get(item.id) || 0}
+                            disabled={item.availableQuantity <= 0}
+                          />
+                          {item.availableQuantity <= 0 && (
+                            <span class="stock-note">Sold out</span>
+                          )}
+                        </label>
+                      )}
+                    </article>
+                  ))}
+                </section>
               ))}
             </div>
             {me && (
-              <>
+              <aside class="market-sidebar">
+                <div class="market-review-dock">
+                  {!deliveryReady && (
+                    <p class="market-profile-prompt">
+                      <a href="/account#delivery-profile">
+                        Set up your profile
+                      </a>{' '}
+                      to add your delivery address and phone.
+                    </p>
+                  )}
+                  {error && (
+                    <p class="shop-notice" role="alert">
+                      {error}
+                    </p>
+                  )}
+                  <button
+                    type="submit"
+                    class="market-review-button"
+                    name="intent"
+                    value="review"
+                  >
+                    <span>Review order</span>
+                  </button>
+                </div>
                 <p>
                   Pay cash on delivery. Your final total reflects the items
-                  available at the market.{' '}
-                  <a href="/account">Save your delivery address</a> before
-                  placing your order.
+                  available at the market.
                 </p>
-                <Button name="intent" value="review">
-                  Review order <ArrowUpRight />
-                </Button>
-              </>
+              </aside>
             )}
           </form>
         ) : (

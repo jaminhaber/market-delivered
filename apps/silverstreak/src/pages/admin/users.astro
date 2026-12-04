@@ -11,46 +11,45 @@ let error = admin.error;
 let users: Awaited<ReturnType<AdminApi['admin']['users']['query']>> = [];
 let invites: Awaited<ReturnType<AdminApi['admin']['invitations']['query']>> =
   [];
-let invitationUrl = '';
+let inviteForm: { email: string; role: string } | undefined;
 const day = (value: string) =>
   new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium',
     timeZone: 'America/Los_Angeles',
   }).format(new Date(value));
 
-try {
-  if (admin.api) {
-    const api = admin.api;
+if (admin.api) {
+  const api = admin.api;
+  try {
     if (Astro.request.method === 'POST') {
       const { field, intent } = await adminForm(Astro.request, [
         'invite',
         'revoke-invite',
       ]);
       if (intent === 'invite') {
-        const result = await api.admin.invite.mutate({
-          email: field('email'),
-          role: field('role') as 'customer' | 'driver' | 'network_admin',
+        inviteForm = { email: field('email'), role: field('role') };
+        await api.admin.emailInvite.mutate({
+          email: inviteForm.email,
+          role: inviteForm.role as 'customer' | 'driver' | 'network_admin',
         });
-        const url = new URL('/account', Astro.url.origin);
-        url.searchParams.set('invite', result.token);
-        invitationUrl = url.href;
+        return Astro.redirect('/admin/users?invitationSent=1', 303);
       }
       if (intent === 'revoke-invite') {
         await api.admin.revokeInvite.mutate({ id: field('id') });
-      }
-      if (!invitationUrl) {
-        const next = new URL(Astro.url);
-        next.searchParams.set('saved', '1');
-        return Astro.redirect(next.pathname + next.search, 303);
+        return Astro.redirect('/admin/users?saved=1', 303);
       }
     }
+  } catch (problem) {
+    error = messageFor(problem);
+  }
+  try {
     [users, invites] = await Promise.all([
       api.admin.users.query(),
       api.admin.invitations.query(),
     ]);
+  } catch (problem) {
+    error ||= messageFor(problem);
   }
-} catch (problem) {
-  error = messageFor(problem);
 }
 ---
 
@@ -58,41 +57,47 @@ try {
   <p>
     Current Silverstreak members and invitations. Showing up to 100 of each.
   </p>
-  <details class="admin-record">
-    <summary>Create an invitation</summary>
+  {Astro.url.searchParams.has('invitationSent') && (
+    <p class="shop-notice" role="status">
+      Invitation email sent.
+    </p>
+  )}
+  <details class="admin-record" open={!!inviteForm}>
+    <summary>Invite someone</summary>
     <form
       method="post"
       class="shop-form admin-edit-form"
-      aria-label="Create invitation"
+      aria-label="Email an invitation"
     >
       <input type="hidden" name="intent" value="invite" />
       <label>
         Email
-        <input name="email" type="email" required />
+        <input
+          name="email"
+          type="email"
+          required
+          maxlength="254"
+          value={inviteForm?.email}
+        />
       </label>
       <label>
         Access
         <select aria-label="Access" name="role">
           <option value="customer">Customer</option>
-          <option value="driver">Driver</option>
-          <option value="network_admin">Administrator</option>
+          <option value="driver" selected={inviteForm?.role === 'driver'}>
+            Driver
+          </option>
+          <option
+            value="network_admin"
+            selected={inviteForm?.role === 'network_admin'}
+          >
+            Administrator
+          </option>
         </select>
       </label>
-      <Button>Create invitation</Button>
+      <Button>Send invitation</Button>
     </form>
   </details>
-  {invitationUrl && (
-    <div class="shop-notice">
-      <p role="status">
-        Invitation created. Copy and share this link; it is shown only now. No
-        email has been sent.
-      </p>
-      <label>
-        Invitation link
-        <input readonly value={invitationUrl} />
-      </label>
-    </div>
-  )}
   <div class="admin-table-wrap" role="region" aria-label="Users" tabindex="0">
     <table>
       <thead>

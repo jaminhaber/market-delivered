@@ -30,6 +30,11 @@ database, `.env` configuration, or sign-in.
   no active trip, shopping, packing, and delivery. **Find orders** shows sample
   orders. Forms and selections can be explored, and changes are disabled.
 
+- [Order with profile setup needed](http://127.0.0.1:4321/order?profile=incomplete)
+  shows the setup link above Review Order.
+- [Order with profile complete](http://127.0.0.1:4321/order?profile=complete)
+  hides the link. Both previews let you select items and review an order.
+
 ## Routes
 
 - `/`: full-screen homepage, supplied landscape photo, Order now and About us.

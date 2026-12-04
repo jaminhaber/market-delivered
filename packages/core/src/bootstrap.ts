@@ -10,7 +10,7 @@ export async function bootstrapGlobalAdmin(
   password: string,
 ) {
   email = z.email().parse(email.trim().toLowerCase());
-  z.string().min(12).max(128).parse(password);
+  z.string().min(8).max(128).parse(password);
   const hashed = await hashPassword(password);
   return db.transaction(async (tx) => {
     const id = randomUUID();

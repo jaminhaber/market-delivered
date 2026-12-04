@@ -15,15 +15,12 @@
     margin-bottom: 24px;
   }
   .page-heading h1 {
-    font-family: Georgia, serif;
     font-weight: 400;
     font-size: clamp(32px, 5vw, 54px);
     margin: 12px 0;
   }
   .eyebrow {
-    font:
-      11px 'Courier New',
-      monospace;
+    font-size: 11px;
     letter-spacing: 0.12em;
   }
   button {
@@ -74,9 +71,8 @@
   }
   .panel h2 {
     margin-top: 0;
-    font:
-      26px Georgia,
-      serif;
+    font-size: 26px;
+    font-weight: 400;
   }
   p,
   li {
@@ -173,7 +169,6 @@
   }
   .driver-market-heading h2 {
     margin: 4px 0 8px;
-    font-family: var(--brand-heading-font, 'DM Serif Display', serif);
     font-size: 28px;
     font-weight: 400;
   }
@@ -406,7 +401,6 @@
   }
   .trip-heading h1 {
     margin: 8px 0 12px;
-    font-family: Georgia, serif;
     font-weight: 400;
     font-size: clamp(30px, 5vw, 44px);
     text-transform: none;

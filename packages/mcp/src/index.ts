@@ -7,7 +7,10 @@ import {
   listAssetsInput,
   updateAssetInput,
 } from '@market/core/assets';
-import { createEmailSender } from '@market/core/email';
+import {
+  invitationEmailInput,
+  sendInvitationEmail,
+} from '@market/core/invitation-email';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type {
@@ -489,12 +492,7 @@ export function registerMcp(
           {
             description:
               'Invite a customer, driver, or network administrator and email them a signup link valid for seven days. Defaults to customer; driver invitations grant approved driver access after signup. Can grant network_admin access in this network; cannot grant global_admin access. Requires configured email delivery. Success means the email provider accepted the message, not that it reached the inbox. Creates a new invitation on each call; do not retry after success.',
-            inputSchema: z.object({
-              email: z.string().trim().email().max(254).toLowerCase(),
-              role: z
-                .enum(['customer', 'driver', 'network_admin'])
-                .default('customer'),
-            }),
+            inputSchema: invitationEmailInput,
             annotations: {
               readOnlyHint: false,
               destructiveHint: false,
@@ -504,47 +502,12 @@ export function registerMcp(
           },
           (input, { ops, network }) =>
             call(async () => {
-              const emailConfig = await networkEmailConfig(rootDb, network.id, {
-                ...defaults,
-                secret: defaults.secret || '',
-              });
-              if (!emailConfig.resendKey || !emailConfig.emailFrom)
-                throw new TRPCError({
-                  code: 'PRECONDITION_FAILED',
-                  message:
-                    'Invitation email delivery requires RESEND_API_KEY and EMAIL_FROM. Configure email delivery before retrying.',
-                });
-              if (!network.frontendOrigin)
-                throw new TRPCError({
-                  code: 'PRECONDITION_FAILED',
-                  message:
-                    'Configure the network frontend origin before sending invitations.',
-                });
-              const invitation = await ops.createInvitation(input);
-              const url = new URL('/account', network.frontendOrigin);
-              url.searchParams.set('invite', invitation.token);
-              try {
-                await createEmailSender(emailConfig)(
-                  input.email,
-                  `You’re invited to ${network.name.replace(/[\r\n]/g, ' ')}`,
-                  url.href,
-                  `You’re invited to ${network.name} as a ${input.role === 'network_admin' ? 'administrator' : input.role}. Sign up within seven days using this email address: ${input.email}`,
-                );
-              } catch {
-                await ops.revokeInvitation(invitation.id);
-                throw new TRPCError({
-                  code: 'INTERNAL_SERVER_ERROR',
-                  message:
-                    'Invitation email delivery failed. The invitation has been revoked; retry to create and send a new one.',
-                });
-              }
-              return {
-                id: invitation.id,
-                email: input.email,
-                role: input.role,
-                expiresAt: invitation.expiresAt,
-                emailStatus: 'accepted',
-              };
+              const config = await networkEmailConfig(
+                rootDb,
+                network.id,
+                defaults,
+              );
+              return sendInvitationEmail(ops, network, config, input);
             }),
         );
         networkTool(

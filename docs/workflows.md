@@ -32,10 +32,11 @@ pagination. The subdued
 preserved when paging. Jobs similarly hide zero-impact runs, with an **Include
 empty runs** toggle for the full history.
 
-Invitations created in the Users page produce a shareable link; they do not send
-an email. The MCP invitation tool can send invitation emails. The Users list
-contains only members of this business. Network settings use the API or MCP;
-global-role grants use the trusted CLI.
+Use **Send invitation** on the Users page or the MCP invitation tool to email a
+signup link valid for seven days. Both use the network's Resend configuration.
+The CLI can create a link for manual sharing. The Users list contains only
+members of this business. Network settings use the API or MCP. Global-role
+grants use the trusted CLI.
 
 Approved drivers open **Driver** from the profile menu (`/driver`) and resume
 their active market trip. A single workspace moves through **Shop → Pack →

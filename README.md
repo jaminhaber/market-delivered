@@ -41,7 +41,7 @@ npm run dev
 replacing existing secrets. `dev` migrates the database, then runs the shared backend, the
 admin dashboard, Silverstreak, and background jobs together. Ctrl+C stops them.
 
-Bootstrap a global administrator by setting `ADMIN_BOOTSTRAP_PASSWORD` (12–128
+Bootstrap a global administrator by setting `ADMIN_BOOTSTRAP_PASSWORD` (8–128
 characters) in your shell, then run:
 
 ```sh

@@ -4,7 +4,7 @@ const email = process.argv[2];
 const password = process.env.ADMIN_BOOTSTRAP_PASSWORD;
 if (!process.env.DATABASE_URL || !email || !password)
   throw new Error(
-    'Set ADMIN_BOOTSTRAP_PASSWORD (12–128 characters) and DATABASE_URL, then run npm run admin:bootstrap -- email@example.com',
+    'Set ADMIN_BOOTSTRAP_PASSWORD (8–128 characters) and DATABASE_URL, then run npm run admin:bootstrap -- email@example.com',
   );
 const { db, pool } = createDatabase(process.env.DATABASE_URL);
 try {

@@ -25,6 +25,7 @@ let profile: {
 if (previewEnabled) {
   if (
     Astro.url.pathname === '/driver' ||
+    Astro.url.pathname === '/order' ||
     (home && Astro.url.searchParams.get('profile') === 'driver')
   )
     profile = previewProfile;
@@ -43,7 +44,7 @@ if (previewEnabled) {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#ffdca1" />
+    <meta name="theme-color" content={home ? '#ffdca1' : '#f7e4cb'} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>{title}</title>
   </head>

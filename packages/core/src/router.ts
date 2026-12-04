@@ -39,6 +39,11 @@ import {
 } from './queries.js';
 import { checkRateLimit } from './rate-limit.js';
 import { availableMarketRuns, marketInventory } from './catalog.js';
+import type { EmailConfig } from './email.js';
+import {
+  invitationEmailInput,
+  sendInvitationEmail,
+} from './invitation-email.js';
 import {
   assetOperations,
   assetImageSelect,
@@ -53,6 +58,7 @@ export type Context = {
   actor: Actor | null;
   googleMapsKey?: string;
   images?: ImagesConfig;
+  email?: EmailConfig;
   oauthOrigin: string;
   network: Awaited<ReturnType<typeof resolveNetwork>>;
 };
@@ -691,6 +697,11 @@ export const appRouter = t.router({
         }),
       )
       .mutation(({ ctx, input }) => ctx.ops.createInvitation(input)),
+    emailInvite: admin
+      .input(invitationEmailInput)
+      .mutation(({ ctx, input }) =>
+        sendInvitationEmail(ctx.ops, ctx.network, ctx.email ?? {}, input),
+      ),
     revokeInvite: admin
       .input(id)
       .mutation(({ ctx, input }) => ctx.ops.revokeInvitation(input.id)),
