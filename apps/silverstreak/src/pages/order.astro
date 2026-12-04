@@ -185,28 +185,36 @@ const deliveryReady =
             cents: subtotal + selected.deliveryFeeCents,
           }}
         />
-        <section aria-labelledby="delivery-heading">
-          <h2 id="delivery-heading">Delivery details</h2>
+        <section class="review-delivery" aria-labelledby="delivery-heading">
+          <header>
+            <h2 id="delivery-heading">Delivery details</h2>
+            <a href="/account">Manage delivery details</a>
+          </header>
           {deliveryReady ? (
-            <>
-              <p>Phone: {customer.phone}</p>
+            <dl>
+              <dt>Phone</dt>
+              <dd>{customer.phone}</dd>
               {customer.deliveryNotes && (
-                <p>Delivery notes: {customer.deliveryNotes}</p>
+                <>
+                  <dt>Notes</dt>
+                  <dd>{customer.deliveryNotes}</dd>
+                </>
               )}
-            </>
+            </dl>
           ) : (
             <p class="shop-notice" role="alert">
               Save your delivery address and phone in your account before
               placing your order.
             </p>
           )}
-          <a href="/account">Manage delivery details</a>
         </section>
-        <p>
-          Pay cash on delivery. This is an estimate; your final total reflects
-          the items available at the market.
+        <p class="review-payment">
+          <strong>Cash on delivery</strong>
+          <span>
+            Your final total depends on what’s available at the market.
+          </span>
         </p>
-        <div class="shop-links">
+        <div class="review-actions">
           <button type="submit" name="intent" value="edit" class="quiet-button">
             Edit order
           </button>

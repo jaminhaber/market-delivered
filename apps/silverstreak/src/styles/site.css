@@ -903,6 +903,67 @@ h1 em {
   margin-inline: auto;
 }
 
+.review-delivery {
+  padding-block: 12px;
+  border-block: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+}
+
+.review-delivery header,
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.review-delivery h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.review-delivery a,
+.review-actions .quiet-button {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.review-delivery dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 8px 0 0;
+}
+
+.review-delivery dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.review-delivery .shop-notice,
+.order-review .review-payment {
+  margin: 0;
+}
+
+.review-delivery .shop-notice {
+  margin-top: 8px;
+}
+
+.review-payment > * {
+  display: block;
+}
+
+.review-actions .quiet-button {
+  border: 0;
+}
+
+@media (max-width: 480px) {
+  .review-actions .button {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
 @media (max-width: 680px) {
   .market-catalog {
     grid-template-columns: minmax(0, 1fr);
