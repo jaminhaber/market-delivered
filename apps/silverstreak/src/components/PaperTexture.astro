@@ -54,9 +54,24 @@ const { fixed = false } = Astro.props;
 
     void main() {
       vec2 point = gl_FragCoord.xy * pixelScale;
+      // Warp the crossed waves at two scales so their spacing drifts across the paper.
+      vec2 localWarp = vec2(
+        noise(point / 11.0 + vec2(31.0, 17.0)),
+        noise(point / 11.0 + vec2(53.0, 41.0))
+      ) - 0.5;
+      vec2 broadWarp = vec2(
+        noise(point / 37.0 + vec2(73.0, 29.0)),
+        noise(point / 37.0 + vec2(11.0, 83.0))
+      ) - 0.5;
+      vec2 pressed = point + localWarp * 4.0 + broadWarp * 12.0 + paperSeed * 0.1;
+      float waveA = cos(pressed.x * 0.9);
+      float waveB = cos(dot(pressed, vec2(0.70710678)) * 0.9);
+      float imprint = waveA * waveB;
+
       float fine = grain(floor(point)) - 0.5;
-      float pulp = noise(point / 2.8 + vec2(31.0, 17.0)) - 0.5;
-      float tone = (fine * 0.032 + pulp * 0.018) * 1.1;
+      float pulp = noise(point / 2.8 + vec2(19.0, 67.0));
+      float softNoise = (pulp - 0.5) * 0.010;
+      float tone = fine * 0.035 + softNoise + imprint * mix(0.005, 0.014, pulp);
       // Match the canvas compositor's premultiplied alpha format.
       gl_FragColor = vec4(vec3(max(tone, 0.0)), abs(tone));
     }

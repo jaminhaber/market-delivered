@@ -1,6 +1,6 @@
 @font-face {
   font-family: 'Ratoon Land';
-  src: url('/fonts/Ratoon%20Land.ttf') format('truetype');
+  src: url('/fonts/Ratoon%20Land.ttf?v=2') format('truetype');
   font-display: swap;
 }
 
@@ -645,6 +645,7 @@ h1 em {
 }
 .site-shell:has(.market-page) {
   --ink: var(--brand-green);
+  --market-rule: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='3' viewBox='0 0 240 3'%3E%3Cpath d='M0 1.5 C6 1.5 9 .75 15 1.2 S23 2 30 1.55 S38 1.85 45 1.6 S54 .65 61 1.2 S68 1.45 76 1.4 S84 2.25 91 1.8 S101 .8 108 1.35 S114 1.8 123 1.5 S136 1.65 143 1.85 S151 .75 158 1.15 S164 1.45 171 1.75 S180 1.05 187 1.2 S193 2.05 200 1.65 S207 1.85 215 1.5 S223 .85 230 1.25 S236 1.5 240 1.5' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E");
   color: var(--ink);
   padding-inline: 0;
 }
@@ -656,10 +657,11 @@ h1 em {
   width: min(74vw, 560px);
 }
 .market-tabs {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(var(--market-count), minmax(0, 1fr));
   gap: 1px;
-  border-block-end: 4px double var(--ink);
+  border-block-end: 4px solid transparent;
   background: var(--paper);
 }
 .market-tabs .market-tab {
@@ -737,8 +739,9 @@ h1 em {
   margin: 24px 4vw 0;
 }
 .catalog-farm {
+  position: relative;
   padding: clamp(18px, 2.3vw, 38px) 0;
-  border-bottom: 1px solid var(--ink);
+  border-bottom: 1px solid transparent;
 }
 .catalog-farm:first-child {
   padding-top: 0;
@@ -760,7 +763,33 @@ h1 em {
   padding: clamp(14px, 2.3vw, 38px) 0;
 }
 .catalog-item + .catalog-item {
-  border-top: 1px solid var(--ink);
+  position: relative;
+  border-top: 1px solid transparent;
+}
+.market-tabs::after,
+.catalog-farm::after,
+.catalog-item + .catalog-item::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 3px;
+  pointer-events: none;
+  background: var(--ink);
+  mask: var(--market-rule) left center repeat-x;
+}
+.market-tabs::after {
+  bottom: -5px;
+  height: 7px;
+  mask:
+    var(--market-rule) left top repeat-x,
+    var(--market-rule) 67px bottom repeat-x;
+}
+.catalog-farm::after {
+  bottom: -2px;
+}
+.catalog-item + .catalog-item::before {
+  top: -2px;
+  mask-position: 79px center;
 }
 .catalog-item.has-image {
   grid-template-columns: clamp(64px, 8vw, 150px) minmax(0, 1fr) 124px;

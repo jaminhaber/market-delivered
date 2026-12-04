@@ -10,7 +10,13 @@ const { itemId, itemName, max, value } = Astro.props;
 const id = `quantity-${itemId}`;
 ---
 
-<div class="produce-quantity" data-quantity-stepper>
+<div
+  class:list={[
+    'produce-quantity',
+    { 'quantity-enhanced': max > 0, 'quantity-empty': max > 0 && value === 0 },
+  ]}
+  data-quantity-stepper
+>
   <label for={id}>Quantity</label>
   <div class="quantity-stepper">
     {max > 0 && (
@@ -18,7 +24,7 @@ const id = `quantity-${itemId}`;
         type="button"
         data-decrease
         aria-label={`Decrease quantity for ${itemName}`}
-        hidden
+        aria-disabled={value <= 0}
       >
         <span aria-hidden="true">−</span>
       </button>
@@ -39,7 +45,7 @@ const id = `quantity-${itemId}`;
         type="button"
         data-increase
         aria-label={`Increase quantity for ${itemName}`}
-        hidden
+        aria-disabled={value >= max}
       >
         <span aria-hidden="true">+</span>
       </button>
@@ -69,8 +75,6 @@ const id = `quantity-${itemId}`;
         increase.focus();
       }
       stepper.classList.toggle('quantity-empty', empty);
-      decrease.hidden = empty;
-      input.hidden = empty;
       decrease.setAttribute('aria-disabled', String(quantity <= 0));
       increase.setAttribute(
         'aria-disabled',
@@ -90,8 +94,6 @@ const id = `quantity-${itemId}`;
     input.addEventListener('input', sync);
     input.addEventListener('blur', sync);
     window.addEventListener('pageshow', sync);
-    increase.hidden = false;
-    stepper.classList.add('quantity-enhanced');
     sync();
   }
 </script>
@@ -118,6 +120,9 @@ const id = `quantity-${itemId}`;
     display: grid;
     grid-template-columns: 44px 34px 44px;
     border: 1px solid var(--ink);
+  }
+  .quantity-empty :is(input, [data-decrease]) {
+    display: none;
   }
   .quantity-empty label {
     visibility: hidden;
@@ -164,5 +169,27 @@ const id = `quantity-${itemId}`;
   .quantity-stepper :is(button, input):focus-visible {
     outline: 2px solid currentColor;
     outline-offset: -4px;
+  }
+  @media (scripting: none) {
+    .quantity-enhanced .quantity-stepper {
+      display: block;
+      border: 0;
+    }
+    .quantity-enhanced label {
+      visibility: visible;
+    }
+    .quantity-stepper button {
+      display: none;
+    }
+    .quantity-enhanced .quantity-stepper input {
+      display: inline-block;
+      width: 60px;
+      border: 1px solid var(--ink);
+      appearance: auto;
+    }
+    .quantity-enhanced input::-webkit-inner-spin-button,
+    .quantity-enhanced input::-webkit-outer-spin-button {
+      appearance: auto;
+    }
   }
 </style>
