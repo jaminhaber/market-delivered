@@ -1,4 +1,5 @@
 ---
+import QuantityStepper from '../components/QuantityStepper.astro';
 import GrocerySlip from '../components/GrocerySlip.astro';
 import Button from '../components/Button.astro';
 import ArrowUpRight from '../components/ArrowUpRight.astro';
@@ -124,6 +125,28 @@ const deliveryReady =
   customer.region.length === 2 &&
   customer.postalCode.length >= 5 &&
   customer.phone.length >= 7;
+const slipDetails = selected && {
+  marketName: selected.marketName,
+  deliveryWindow: `${dateLabel(selected.deliveryStartAt, selected.timezone)} – ${dateLabel(selected.deliveryEndAt, selected.timezone)}`,
+  deliveryAddress:
+    me && deliveryReady
+      ? {
+          recipient: me.name,
+          streetLine: [customer.street, customer.unit]
+            .filter(Boolean)
+            .join(', '),
+          localityLine: `${customer.city}, ${customer.region} ${customer.postalCode}`,
+        }
+      : undefined,
+  adjustments: [
+    { label: 'Produce subtotal', cents: subtotal },
+    { label: 'Delivery fee', cents: selected.deliveryFeeCents },
+  ],
+  total: {
+    label: 'Estimated total',
+    cents: subtotal + selected.deliveryFeeCents,
+  },
+};
 ---
 
 <Site title="Order — Silverstreak" showFooter={false}>
@@ -150,7 +173,7 @@ const deliveryReady =
           </a>
         )}
       </div>
-    ) : reviewing && selected && me ? (
+    ) : reviewing && slipDetails && me ? (
       <form method="post" class="shop-form order-review">
         <input type="hidden" name="runId" value={selectedId} />
         <input type="hidden" name="requestId" value={requestId} />
@@ -161,30 +184,7 @@ const deliveryReady =
             value={item.selectedQuantity}
           />
         ))}
-        <GrocerySlip
-          marketName={selected.marketName}
-          deliveryWindow={`${dateLabel(selected.deliveryStartAt, selected.timezone)} – ${dateLabel(selected.deliveryEndAt, selected.timezone)}`}
-          deliveryAddress={
-            deliveryReady
-              ? {
-                  recipient: me.name,
-                  streetLine: [customer.street, customer.unit]
-                    .filter(Boolean)
-                    .join(', '),
-                  localityLine: `${customer.city}, ${customer.region} ${customer.postalCode}`,
-                }
-              : undefined
-          }
-          items={lines}
-          adjustments={[
-            { label: 'Produce subtotal', cents: subtotal },
-            { label: 'Delivery fee', cents: selected.deliveryFeeCents },
-          ]}
-          total={{
-            label: 'Estimated total',
-            cents: subtotal + selected.deliveryFeeCents,
-          }}
-        />
+        <GrocerySlip {...slipDetails} items={lines} />
         <section class="review-delivery" aria-labelledby="delivery-heading">
           <header>
             <h2 id="delivery-heading">Delivery details</h2>
@@ -312,21 +312,15 @@ const deliveryReady =
                         )}
                       </div>
                       {me && (
-                        <label class="produce-quantity">
-                          <span>Quantity</span>
-                          <input
-                            type="number"
-                            aria-label={`Quantity for ${item.name}`}
-                            name={'quantity:' + item.id}
-                            min="0"
-                            max={Math.min(1000, item.availableQuantity)}
-                            value={quantities.get(item.id) || 0}
-                            disabled={item.availableQuantity <= 0}
-                          />
-                          {item.availableQuantity <= 0 && (
-                            <span class="stock-note">Sold out</span>
+                        <QuantityStepper
+                          itemId={item.id}
+                          itemName={item.name}
+                          max={Math.max(
+                            0,
+                            Math.min(1000, item.availableQuantity),
                           )}
-                        </label>
+                          value={quantities.get(item.id) || 0}
+                        />
                       )}
                     </article>
                   ))}
@@ -335,7 +329,17 @@ const deliveryReady =
             </div>
             {me && (
               <aside class="market-sidebar">
-                <div class="market-review-dock">
+                {selected && slipDetails && (
+                  <GrocerySlip
+                    {...slipDetails}
+                    liveDeliveryFeeCents={selected.deliveryFeeCents}
+                    items={[...farms.values()].flat().map((item) => ({
+                      ...item,
+                      selectedQuantity: quantities.get(item.id) || 0,
+                    }))}
+                  />
+                )}
+                <div class="market-review-controls">
                   {!deliveryReady && (
                     <p class="market-profile-prompt">
                       <a href="/account#delivery-profile">

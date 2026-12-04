@@ -10,7 +10,40 @@ for (const profile of ['complete', 'incomplete'] as const) {
       const quantity = page.getByRole('spinbutton', {
         name: 'Quantity for Navel oranges',
       });
+      const increase = page.getByRole('button', {
+        name: 'Increase quantity for Navel oranges',
+      });
+      const decrease = page.getByRole('button', {
+        name: 'Decrease quantity for Navel oranges',
+      });
+      const liveSlip = page.locator('[data-live-delivery-fee]');
+      await expect(liveSlip).toBeHidden();
+      await expect(decrease).toBeHidden();
+      await expect(quantity).toBeHidden();
+      await increase.click();
+      await expect(quantity).toHaveValue('1');
+      await expect(
+        liveSlip.getByRole('row', { name: /Estimated total.*\$8\.50/ }),
+      ).toBeVisible();
+      await increase.press('Enter');
+      await expect(quantity).toHaveValue('2');
+      await expect(
+        liveSlip.getByRole('row', { name: /Estimated total.*\$12\.00/ }),
+      ).toBeVisible();
+      await decrease.click();
+      await decrease.click();
+      await expect(decrease).toBeHidden();
+      await expect(quantity).toBeHidden();
+      await expect(liveSlip).toBeHidden();
+      await expect(increase).toBeFocused();
+      await increase.click();
+      await quantity.fill('30');
+      await expect(increase).toBeDisabled();
       await quantity.fill('2');
+      await expect(increase).toBeEnabled();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
       await page.getByRole('button', { name: 'Review order' }).click();
 
       const slip = page.getByRole('region', {
@@ -68,6 +101,7 @@ for (const profile of ['complete', 'incomplete'] as const) {
 
       await page.getByRole('button', { name: 'Edit order' }).click();
       await expect(quantity).toHaveValue('2');
+      await expect(liveSlip).toBeVisible();
     });
   }
 }

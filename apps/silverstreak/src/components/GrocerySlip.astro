@@ -9,6 +9,7 @@ interface Amount {
 
 interface Props {
   marketName: string;
+  liveDeliveryFeeCents?: number;
   deliveryWindow: string;
   deliveryAddress?: {
     recipient: string;
@@ -16,6 +17,7 @@ interface Props {
     localityLine: string;
   };
   items: {
+    id?: string;
     name: string;
     source: string;
     unit: string;
@@ -28,22 +30,29 @@ interface Props {
 
 const {
   marketName,
+  liveDeliveryFeeCents,
   deliveryWindow,
   deliveryAddress,
   items,
   adjustments = [],
   total,
 } = Astro.props;
-const blankRows = Math.max(0, 7 - items.length - adjustments.length);
+const live = liveDeliveryFeeCents !== undefined;
+const selectedCount = items.filter((item) => item.selectedQuantity > 0).length;
+const paddingRows = Math.max(0, 7 - adjustments.length);
+const blankRows = Math.max(0, paddingRows - selectedCount);
+const Title = live ? 'h2' : 'h1';
 ---
 
 <section
   class="grocery-slip"
+  data-live-delivery-fee={liveDeliveryFeeCents}
+  hidden={live && selectedCount === 0}
   aria-label={`Silverstreak order summary for ${marketName}`}
 >
   <PaperTexture />
   <header>
-    <h1 class="wordmark">Silverstreak Produce</h1>
+    <Title class="wordmark">Silverstreak Produce</Title>
     <p class="market-name">{marketName}</p>
     <p class="delivery">Delivery · {deliveryWindow}</p>
     {deliveryAddress && (
@@ -73,7 +82,11 @@ const blankRows = Math.max(0, 7 - items.length - adjustments.length);
     </thead>
     <tbody>
       {items.map((item) => (
-        <tr>
+        <tr
+          data-quantity-input={live ? `quantity:${item.id}` : undefined}
+          data-price-cents={live ? item.priceCents : undefined}
+          hidden={live && item.selectedQuantity === 0}
+        >
           <th scope="row">
             <strong>{item.name}</strong>
             <small>
@@ -85,8 +98,8 @@ const blankRows = Math.max(0, 7 - items.length - adjustments.length);
           <td>{money(item.priceCents * item.selectedQuantity)}</td>
         </tr>
       ))}
-      {Array.from({ length: blankRows }, () => (
-        <tr class="blank" aria-hidden="true">
+      {Array.from({ length: live ? paddingRows : blankRows }, (_, index) => (
+        <tr class="blank" aria-hidden="true" hidden={index >= blankRows}>
           <td></td>
           <td></td>
           <td></td>
@@ -94,17 +107,19 @@ const blankRows = Math.max(0, 7 - items.length - adjustments.length);
       ))}
     </tbody>
     <tfoot>
-      {adjustments.map(({ label, cents }) => (
+      {adjustments.map(({ label, cents }, index) => (
         <tr>
           <th scope="row">{label}</th>
           <td></td>
-          <td>{money(cents)}</td>
+          <td data-live-subtotal={live && index === 0 ? true : undefined}>
+            {money(cents)}
+          </td>
         </tr>
       ))}
       <tr class="total">
         <th scope="row">{total.label}</th>
         <td></td>
-        <td>{money(total.cents)}</td>
+        <td data-live-total={live ? true : undefined}>{money(total.cents)}</td>
       </tr>
     </tfoot>
   </table>
@@ -126,6 +141,31 @@ const blankRows = Math.max(0, 7 - items.length - adjustments.length);
     border: 1px solid #82705e;
     background: #f5d9bb;
     color: #30583a;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-live-delivery-fee] {
+      opacity: 1;
+      transform: translateY(0);
+      transition:
+        opacity 180ms ease-out,
+        transform 180ms ease-out,
+        display 180ms allow-discrete;
+    }
+
+    [data-live-delivery-fee][hidden] {
+      display: none;
+      opacity: 0;
+      transform: translateY(6px);
+      transition-timing-function: ease-in;
+    }
+
+    @starting-style {
+      [data-live-delivery-fee]:not([hidden]) {
+        opacity: 0;
+        transform: translateY(6px);
+      }
+    }
   }
 
   header {
@@ -255,3 +295,72 @@ const blankRows = Math.max(0, 7 - items.length - adjustments.length);
     text-transform: uppercase;
   }
 </style>
+
+<script>
+  const currency = new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+  });
+
+  for (const slip of document.querySelectorAll<HTMLElement>(
+    '[data-live-delivery-fee]',
+  )) {
+    const form = slip.closest('form');
+    const subtotalCell = slip.querySelector('[data-live-subtotal]');
+    const totalCell = slip.querySelector('[data-live-total]');
+    if (!form || !subtotalCell || !totalCell) continue;
+    const fee = Number(slip.dataset.liveDeliveryFee);
+    const blankRows = [
+      ...slip.querySelectorAll<HTMLTableRowElement>('tr.blank'),
+    ];
+    const rows = [
+      ...slip.querySelectorAll<HTMLTableRowElement>('tr[data-quantity-input]'),
+    ];
+    const lines = new Map<
+      HTMLInputElement,
+      { row: HTMLTableRowElement; cents: number }
+    >();
+    for (const row of rows) {
+      const input = form.elements.namedItem(row.dataset.quantityInput!);
+      if (input instanceof HTMLInputElement) {
+        lines.set(input, { row, cents: Number(row.dataset.priceCents) });
+      }
+    }
+
+    const update = () => {
+      const selectedInputs = new Set(
+        [...lines.keys()].filter(
+          (input) =>
+            !input.disabled && input.validity.valid && input.valueAsNumber > 0,
+        ),
+      );
+      if (!selectedInputs.size) {
+        slip.hidden = true;
+        return;
+      }
+
+      let subtotal = 0;
+      for (const [input, { row, cents }] of lines) {
+        const quantity = input.valueAsNumber;
+        row.hidden = !selectedInputs.has(input);
+        if (row.hidden) continue;
+        subtotal += cents * quantity;
+        row.cells[1].textContent = String(quantity);
+        row.cells[2].textContent = currency.format((cents * quantity) / 100);
+      }
+      blankRows.forEach((row, index) => {
+        row.hidden = index + selectedInputs.size >= blankRows.length;
+      });
+      subtotalCell.textContent = currency.format(subtotal / 100);
+      totalCell.textContent = currency.format((subtotal + fee) / 100);
+      slip.hidden = false;
+    };
+
+    form.addEventListener('input', (event) => {
+      if (event.target instanceof HTMLInputElement && lines.has(event.target))
+        update();
+    });
+    window.addEventListener('pageshow', update);
+    update();
+  }
+</script>
