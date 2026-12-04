@@ -1,4 +1,5 @@
 ---
+import GrocerySlip from '../components/GrocerySlip.astro';
 import Button from '../components/Button.astro';
 import ArrowUpRight from '../components/ArrowUpRight.astro';
 import { randomUUID } from 'node:crypto';
@@ -127,15 +128,12 @@ const deliveryReady =
 
 <Site title="Order — Silverstreak" showFooter={false}>
   <section class="shop-page market-page">
-    {(reviewing || !me) && (
+    {!me && (
       <header class="market-intro">
-        {reviewing && <h1>Review your order.</h1>}
-        {!me && (
-          <div class="market-sign-in">
-            <p>Sign in to choose items and place an order.</p>
-            <Button href="/account">Sign in</Button>
-          </div>
-        )}
+        <div class="market-sign-in">
+          <p>Sign in to choose items and place an order.</p>
+          <Button href="/account">Sign in</Button>
+        </div>
       </header>
     )}
     {error && !showReviewButton && (
@@ -156,58 +154,42 @@ const deliveryReady =
       <form method="post" class="shop-form order-review">
         <input type="hidden" name="runId" value={selectedId} />
         <input type="hidden" name="requestId" value={requestId} />
-        <h2>{selected.marketName}</h2>
-        <p>
-          Delivery: {dateLabel(selected.deliveryStartAt, selected.timezone)} –{' '}
-          {dateLabel(selected.deliveryEndAt, selected.timezone)}.
-        </p>
-        <ul class="review-items">
-          {lines.map((item) => (
-            <li>
-              <input
-                type="hidden"
-                name={'quantity:' + item.id}
-                value={item.selectedQuantity}
-              />
-              <div>
-                <strong>{item.name}</strong>
-                <span>
-                  {item.source} · {item.selectedQuantity} ×{' '}
-                  {money(item.priceCents)} / {item.unit}
-                </span>
-              </div>
-              <span>{money(item.selectedQuantity * item.priceCents)}</span>
-            </li>
-          ))}
-        </ul>
-        <dl class="review-totals">
-          <div>
-            <dt>Produce subtotal</dt>
-            <dd>{money(subtotal)}</dd>
-          </div>
-          <div>
-            <dt>Delivery fee</dt>
-            <dd>{money(selected.deliveryFeeCents)}</dd>
-          </div>
-          <div class="review-total">
-            <dt>Estimated total</dt>
-            <dd>{money(subtotal + selected.deliveryFeeCents)}</dd>
-          </div>
-        </dl>
+        {lines.map((item) => (
+          <input
+            type="hidden"
+            name={'quantity:' + item.id}
+            value={item.selectedQuantity}
+          />
+        ))}
+        <GrocerySlip
+          marketName={selected.marketName}
+          deliveryWindow={`${dateLabel(selected.deliveryStartAt, selected.timezone)} – ${dateLabel(selected.deliveryEndAt, selected.timezone)}`}
+          deliveryAddress={
+            deliveryReady
+              ? {
+                  recipient: me.name,
+                  streetLine: [customer.street, customer.unit]
+                    .filter(Boolean)
+                    .join(', '),
+                  localityLine: `${customer.city}, ${customer.region} ${customer.postalCode}`,
+                }
+              : undefined
+          }
+          items={lines}
+          adjustments={[
+            { label: 'Produce subtotal', cents: subtotal },
+            { label: 'Delivery fee', cents: selected.deliveryFeeCents },
+          ]}
+          total={{
+            label: 'Estimated total',
+            cents: subtotal + selected.deliveryFeeCents,
+          }}
+        />
         <section aria-labelledby="delivery-heading">
-          <h2 id="delivery-heading">Deliver to</h2>
+          <h2 id="delivery-heading">Delivery details</h2>
           {deliveryReady ? (
             <>
-              <p>
-                {me.name}
-                <br />
-                {customer.street}
-                {customer.unit && `, ${customer.unit}`}
-                <br />
-                {customer.city}, {customer.region} {customer.postalCode}
-                <br />
-                {customer.phone}
-              </p>
+              <p>Phone: {customer.phone}</p>
               {customer.deliveryNotes && (
                 <p>Delivery notes: {customer.deliveryNotes}</p>
               )}

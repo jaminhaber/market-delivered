@@ -2,8 +2,6 @@
   font-family: 'Ratoon Land';
   src: url('/fonts/Ratoon%20Land.ttf') format('truetype');
   font-display: swap;
-  /* Use the fallback font for U+002E (full stop). */
-  unicode-range: U+0000-002D, U+002F-10FFFF;
 }
 
 :root {
@@ -700,7 +698,7 @@ h1 em {
   max-width: none;
   padding-top: clamp(24px, 3vw, 60px);
 }
-.market-page > :is(.shop-empty, .shop-notice, .order-review) {
+.market-page > :is(.shop-empty, .shop-notice) {
   margin-inline: 4vw;
 }
 .market-page > .market-intro {
@@ -901,39 +899,10 @@ h1 em {
   accent-color: var(--ink);
 }
 .order-review {
-  max-width: 780px;
+  width: min(580px, 100% - 8vw);
+  margin-inline: auto;
 }
-.review-items {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.review-items li,
-.review-totals > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 18px 0;
-  border-bottom: 1px solid var(--ink);
-}
-.review-items strong,
-.review-items div > span {
-  display: block;
-}
-.review-items div > span {
-  margin-top: 6px;
-}
-.review-items li > span,
-.review-totals dd {
-  white-space: nowrap;
-}
-.review-totals dd {
-  margin: 0;
-}
-.review-total {
-  font-weight: bold;
-  font-size: 1.3em;
-}
+
 @media (max-width: 680px) {
   .market-catalog {
     grid-template-columns: minmax(0, 1fr);

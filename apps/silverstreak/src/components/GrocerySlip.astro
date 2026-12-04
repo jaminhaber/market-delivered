@@ -1,0 +1,257 @@
+---
+import PaperTexture from './PaperTexture.astro';
+import { money } from '../server/market';
+
+interface Amount {
+  label: string;
+  cents: number;
+}
+
+interface Props {
+  marketName: string;
+  deliveryWindow: string;
+  deliveryAddress?: {
+    recipient: string;
+    streetLine: string;
+    localityLine: string;
+  };
+  items: {
+    name: string;
+    source: string;
+    unit: string;
+    priceCents: number;
+    selectedQuantity: number;
+  }[];
+  adjustments?: Amount[];
+  total: Amount;
+}
+
+const {
+  marketName,
+  deliveryWindow,
+  deliveryAddress,
+  items,
+  adjustments = [],
+  total,
+} = Astro.props;
+const blankRows = Math.max(0, 7 - items.length - adjustments.length);
+---
+
+<section
+  class="grocery-slip"
+  aria-label={`Silverstreak order summary for ${marketName}`}
+>
+  <PaperTexture />
+  <header>
+    <h1 class="wordmark">Silverstreak Produce</h1>
+    <p class="market-name">{marketName}</p>
+    <p class="delivery">Delivery · {deliveryWindow}</p>
+    {deliveryAddress && (
+      <dl class="delivery-address">
+        <dt>Name</dt>
+        <dd>{deliveryAddress.recipient}</dd>
+        <dt>Address</dt>
+        <dd>
+          <span>{deliveryAddress.streetLine}</span>
+          <span>{deliveryAddress.localityLine}</span>
+        </dd>
+      </dl>
+    )}
+  </header>
+  <table aria-label="Itemized order">
+    <colgroup>
+      <col class="item-column" />
+      <col class="quantity-column" />
+      <col />
+    </colgroup>
+    <thead>
+      <tr>
+        <th scope="col">Itemized list</th>
+        <th scope="col">Qty</th>
+        <th scope="col">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      {items.map((item) => (
+        <tr>
+          <th scope="row">
+            <strong>{item.name}</strong>
+            <small>
+              {item.source && `${item.source} · `}
+              {money(item.priceCents)} / {item.unit}
+            </small>
+          </th>
+          <td>{item.selectedQuantity}</td>
+          <td>{money(item.priceCents * item.selectedQuantity)}</td>
+        </tr>
+      ))}
+      {Array.from({ length: blankRows }, () => (
+        <tr class="blank" aria-hidden="true">
+          <td></td>
+          <td></td>
+          <td></td>
+        </tr>
+      ))}
+    </tbody>
+    <tfoot>
+      {adjustments.map(({ label, cents }) => (
+        <tr>
+          <th scope="row">{label}</th>
+          <td></td>
+          <td>{money(cents)}</td>
+        </tr>
+      ))}
+      <tr class="total">
+        <th scope="row">{total.label}</th>
+        <td></td>
+        <td>{money(total.cents)}</td>
+      </tr>
+    </tfoot>
+  </table>
+</section>
+
+<style>
+  @font-face {
+    font-family: 'Biro Script';
+    src: url('/fonts/Biro_Script_reduced.otf') format('opentype');
+    font-display: swap;
+  }
+
+  .grocery-slip {
+    --slip-rule: #547456;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding: clamp(16px, 5vw, 34px);
+    border: 1px solid #82705e;
+    background: #f5d9bb;
+    color: #30583a;
+  }
+
+  header {
+    container-type: inline-size;
+    margin-bottom: 1.2rem;
+    text-align: center;
+  }
+
+  header .wordmark {
+    margin: 0 0 0.65rem;
+    font-size: min(8.5cqi, 3.1rem);
+    font-weight: 700;
+    letter-spacing: 0.065em;
+    line-height: 0.92;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  header .market-name {
+    margin: 0;
+    font-weight: 700;
+  }
+
+  .delivery {
+    margin: 0.35rem 0 0;
+    font-size: 0.9rem;
+  }
+
+  .delivery-address {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0.25rem 0.65rem;
+    margin: 0.9rem 0 0;
+    text-align: left;
+  }
+
+  .delivery-address dt {
+    font-size: 0.8rem;
+    text-transform: uppercase;
+  }
+
+  .delivery-address dd {
+    margin: 0;
+    color: #344e63;
+    font-family: 'Biro Script', 'Bradley Hand', 'Segoe Print', cursive;
+    font-size: clamp(1.1rem, 4.5vw, 1.45rem);
+    line-height: 1.25;
+  }
+
+  .delivery-address dd:first-of-type,
+  .delivery-address dd span {
+    display: block;
+    padding: 0.15rem 0.3rem;
+    border-bottom: 1px solid var(--slip-rule);
+    overflow-wrap: anywhere;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .item-column {
+    width: 62%;
+  }
+
+  .quantity-column {
+    width: 14%;
+  }
+
+  th,
+  td {
+    padding: 0.42rem clamp(3px, 1.4vw, 9px);
+    border-bottom: 1px solid var(--slip-rule);
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  thead th {
+    border-top: 2px solid var(--slip-rule);
+    text-align: center;
+    font-size: clamp(0.75rem, 2.6vw, 1rem);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  th + *,
+  td + * {
+    border-left: 1px solid var(--slip-rule);
+  }
+
+  td:nth-child(2) {
+    text-align: center;
+  }
+
+  td:last-child {
+    text-align: right;
+    font-size: clamp(0.85rem, 3.5vw, 1rem);
+  }
+
+  small {
+    display: block;
+    margin-top: 0.15rem;
+    font-weight: 400;
+  }
+
+  .blank {
+    height: 1.8rem;
+  }
+
+  tfoot th {
+    font-weight: 400;
+  }
+
+  .total {
+    font-weight: 700;
+  }
+
+  .total th {
+    border-bottom: 0;
+    text-align: right;
+    font-weight: inherit;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+</style>
