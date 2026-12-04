@@ -1,35 +1,60 @@
 ---
 import Site from '../layouts/Site.astro';
 import { marketApi, messageFor } from '../server/market';
+import {
+  driverScenario,
+  driverScenarios,
+  previewEnabled,
+} from '../preview/mode';
 import '../styles/driver.css';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 Astro.response.headers.set('Referrer-Policy', 'same-origin');
-let approved = false;
+const scenario = previewEnabled
+  ? driverScenario(Astro.url.searchParams.get('scenario'))
+  : undefined;
+let approved = previewEnabled;
 let error = '';
-try {
-  const me = await marketApi(Astro).me.query();
-  if (!me) return Astro.redirect('/account', 303);
-  approved = me.driver?.status === 'approved';
-  if (!approved) {
-    Astro.response.status = 403;
-    error =
-      'An approved driver profile is required. Contact your administrator for access.';
+if (!previewEnabled) {
+  try {
+    const me = await marketApi(Astro).me.query();
+    if (!me) return Astro.redirect('/account', 303);
+    approved = me.driver?.status === 'approved';
+    if (!approved) {
+      Astro.response.status = 403;
+      error =
+        'An approved driver profile is required. Contact your administrator for access.';
+    }
+  } catch (problem) {
+    error = messageFor(problem);
   }
-} catch (problem) {
-  error = messageFor(problem);
 }
 ---
 
 <Site title="Driver dashboard — Silverstreak">
   <section class="shop-page driver-page">
+    {scenario && (
+      <aside class="panel">
+        <p>Driver preview with sample data. Changes are disabled.</p>
+        <nav class="inline-actions" aria-label="Driver preview scenarios">
+          {Object.entries(driverScenarios).map(([key, label]) => (
+            <a
+              href={`/driver?scenario=${key}`}
+              aria-current={key === scenario ? 'page' : undefined}
+            >
+              {label}
+            </a>
+          ))}
+        </nav>
+      </aside>
+    )}
     {error && (
       <p class="shop-notice" role="alert">
         {error}
       </p>
     )}
     {approved && (
-      <div id="driver-root">
+      <div id="driver-root" data-preview-scenario={scenario}>
         <p role="status">Loading driver dashboard…</p>
       </div>
     )}

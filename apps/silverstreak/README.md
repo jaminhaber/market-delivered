@@ -17,6 +17,19 @@ These values belong in this application's `.env` and are server-only. Register
 `http://localhost:4321` as the network's `frontendOrigin`. Run the whole stack with
 `npm run dev`, or just this application with `npm run dev:silverstreak`.
 
+### UI preview
+
+From the repository root, run `npm run dev:silverstreak:mock` after installing
+workspace dependencies. The preview uses the Astro dev server and needs no API,
+database, `.env` configuration, or sign-in.
+
+- [Homepage](http://127.0.0.1:4321/) shows the public layout.
+- [Homepage with driver profile](http://127.0.0.1:4321/?profile=driver) shows the
+  signed-in navigation. Open **Hello Alex** and choose **Driver**.
+- [Driver dashboard](http://127.0.0.1:4321/driver) has links for switching among
+  no active trip, shopping, packing, and delivery. **Find orders** shows sample
+  orders. Forms and selections can be explored, and changes are disabled.
+
 ## Routes
 
 - `/`: full-screen homepage, supplied landscape photo, Order now and About us.

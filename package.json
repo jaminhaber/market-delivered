@@ -11,6 +11,7 @@
   },
   "scripts": {
     "dev:silverstreak": "npm run dev -w @market/silverstreak",
+    "dev:silverstreak:mock": "SILVERSTREAK_UI_MOCK=1 npm run dev:silverstreak",
     "dev": "npm run db:migrate && dotenv -- concurrently -k -n api,admin,silverstreak,jobs -c green,cyan,blue,yellow \"npm run dev -w @market/api\" \"npm run dev -w @market/admin\" \"npm run dev -w @market/silverstreak\" \"tsx scripts/jobs-worker.ts\"",
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces",

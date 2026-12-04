@@ -2,6 +2,7 @@
 import '../styles/site.css';
 import SiteHeader from '../components/SiteHeader.astro';
 import { marketApi } from '../server/market';
+import { previewEnabled, previewProfile } from '../preview/mode';
 
 interface Props {
   title?: string;
@@ -21,7 +22,13 @@ let profile: {
   admin: boolean;
   driver?: { status: string } | null;
 } | null = null;
-if (Astro.request.headers.has('cookie')) {
+if (previewEnabled) {
+  if (
+    Astro.url.pathname === '/driver' ||
+    (home && Astro.url.searchParams.get('profile') === 'driver')
+  )
+    profile = previewProfile;
+} else if (Astro.request.headers.has('cookie')) {
   try {
     profile = await marketApi(Astro).me.query();
   } catch {

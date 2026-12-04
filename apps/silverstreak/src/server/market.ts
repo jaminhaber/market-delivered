@@ -1,9 +1,12 @@
 import { createTRPCClient, httpBatchLink } from '@trpc/client';
 import type { AppRouter } from '@market/api/router';
 import type { APIContext } from 'astro';
+import { previewEnabled } from '../preview/mode';
 
 type Context = Pick<APIContext, 'request' | 'url'>;
 export function marketConfig() {
+  if (previewEnabled)
+    throw new Error('This page requires the Market Delivered API.');
   const value =
     process.env.MARKET_API_ORIGIN || import.meta.env.MARKET_API_ORIGIN;
   const networkId =
