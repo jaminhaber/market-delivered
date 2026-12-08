@@ -9,15 +9,16 @@ interface Props {
   title?: string;
   description?: string;
   home?: boolean;
-  showFooter?: boolean;
 }
 
 const {
   title = 'Silverstreak Produce',
   description = 'A little closer to the source. Farmers market delivery by Silverstreak.',
   home = false,
-  showFooter = true,
 } = Astro.props;
+
+const pageUrl = new URL(Astro.url.pathname, Astro.site ?? Astro.url);
+const socialImageUrl = new URL('/social-preview.png', pageUrl);
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 let profile: {
@@ -47,8 +48,16 @@ if (previewEnabled) {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={pageUrl.href} />
+    <meta property="og:image" content={socialImageUrl.href} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Silverstreak Produce logo" />
     <meta name="theme-color" content={home ? '#ffdca1' : '#f7e4cb'} />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="128x128" href="/favicon.png" />
     <title>{title}</title>
   </head>
   <body class:list={[{ 'is-home': home, 'is-signed-in': !!profile }]}>
@@ -61,11 +70,6 @@ if (previewEnabled) {
       <main id="main" tabindex="-1">
         <slot />
       </main>
-      {showFooter && (
-        <footer class="site-footer">
-          <a href="/contact">Contact</a>
-        </footer>
-      )}
     </div>
   </body>
 </html>
