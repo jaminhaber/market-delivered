@@ -52,9 +52,20 @@ const Title = live ? 'h2' : 'h1';
 >
   <PaperTexture />
   <header>
-    <Title class="wordmark">Silverstreak Produce</Title>
-    <p class="market-name">{marketName}</p>
-    <p class="delivery">Delivery · {deliveryWindow}</p>
+    <div class="slip-brand">
+      <img
+        class="order-stamp"
+        src="/images/order-stamp.svg"
+        alt=""
+        width="295"
+        height="303"
+      />
+      <div>
+        <Title class="wordmark">Silverstreak Produce</Title>
+        <p class="market-name">{marketName}</p>
+        <p class="delivery">Delivery · {deliveryWindow}</p>
+      </div>
+    </div>
     {deliveryAddress && (
       <dl class="delivery-address">
         <dt>Name</dt>
@@ -171,12 +182,25 @@ const Title = live ? 'h2' : 'h1';
   header {
     container-type: inline-size;
     margin-bottom: 1.2rem;
-    text-align: center;
+  }
+
+  .slip-brand {
+    display: grid;
+    grid-template-columns: min(23%, 7.5rem) minmax(0, 1fr);
+    align-items: start;
+    gap: 0.75rem;
+    text-align: right;
+  }
+
+  .order-stamp {
+    display: block;
+    width: 100%;
+    height: auto;
   }
 
   header .wordmark {
     margin: 0 0 0.65rem;
-    font-size: min(8.5cqi, 3.1rem);
+    font-size: min(6.1cqi, 3.1rem);
     font-weight: 700;
     letter-spacing: 0.065em;
     line-height: 0.92;
