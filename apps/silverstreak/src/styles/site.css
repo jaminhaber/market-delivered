@@ -209,6 +209,7 @@ main:focus {
 .hero-order,
 .hero-nav {
   font-family: var(--font-avenir);
+  font-weight: 700;
   text-transform: uppercase;
 }
 .hero-order {
@@ -216,7 +217,6 @@ main:focus {
   background: var(--brand-green);
   color: #fff;
   font-size: clamp(24px, 4.2vw, 64px);
-  font-weight: 700;
   line-height: 1.2;
 }
 .hero-order:hover {
@@ -227,7 +227,6 @@ main:focus {
   margin-top: clamp(24px, 7vh, 90px);
   justify-content: center;
   font-size: clamp(16px, 2.4vw, 36px);
-  font-weight: 500;
   letter-spacing: 0.15em;
   color: #fff;
 }
