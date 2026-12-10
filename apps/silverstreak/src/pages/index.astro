@@ -7,12 +7,22 @@ import SiteLogo from '../components/SiteLogo.astro';
   <section class="hero" aria-labelledby="hero-title">
     <img
       class="hero-image"
-      src="/images/silverstreak-oranges.png"
+      src="/images/silverstreak-orchard.webp"
       alt="Oranges growing among green leaves on a sunlit tree"
-      width="2732"
-      height="2048"
+      width="960"
+      height="540"
       fetchpriority="high"
     />
+    <video
+      class="hero-video"
+      data-src="/images/silverstreak-orchard.mp4"
+      aria-hidden="true"
+      width="960"
+      height="540"
+      preload="none"
+      muted
+      playsinline
+    ></video>
     <div class="hero-shade" aria-hidden="true"></div>
     <div class="hero-content">
       <h1 id="hero-title">
@@ -28,3 +38,73 @@ import SiteLogo from '../components/SiteLogo.astro';
     </div>
   </section>
 </Site>
+
+<script>
+  const poster = document.querySelector<HTMLImageElement>('.hero-image')!;
+  const video = document.querySelector<HTMLVideoElement>('.hero-video')!;
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let inView = false;
+  let finished = false;
+
+  function updatePlayback() {
+    if (finished || video.error) return;
+    if (!inView || document.hidden || motion.matches) {
+      if (!video.paused) video.pause();
+      return;
+    }
+
+    if (!video.hasAttribute('src')) video.src = video.dataset.src!;
+    void video.play().catch(() => {});
+  }
+
+  video.addEventListener('playing', () => {
+    video.classList.add('is-ready');
+  });
+  video.addEventListener('ended', () => {
+    finished = true;
+  });
+  video.addEventListener('error', () => {
+    video.classList.remove('is-ready');
+  });
+  motion.addEventListener('change', updatePlayback);
+  document.addEventListener('visibilitychange', updatePlayback);
+
+  // Give the browser a chance to paint the poster before requesting the video.
+  void poster
+    .decode()
+    .catch(() => {})
+    .then(() => {
+      requestAnimationFrame(() => {
+        const observer = new IntersectionObserver(([entry]) => {
+          inView = entry.isIntersecting;
+          updatePlayback();
+        });
+        observer.observe(poster);
+      });
+    });
+</script>
+
+<style>
+  .hero-image,
+  .hero-video {
+    filter: blur(3px);
+    transform: scale(1.04);
+  }
+  .hero-video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 60%;
+    visibility: hidden;
+  }
+  .hero-video.is-ready {
+    visibility: visible;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hero-video.is-ready {
+      visibility: hidden;
+    }
+  }
+</style>
