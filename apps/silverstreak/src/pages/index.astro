@@ -22,6 +22,7 @@ import SiteLogo from '../components/SiteLogo.astro';
       preload="none"
       muted
       playsinline
+      loop
     ></video>
     <div class="hero-shade" aria-hidden="true"></div>
     <div class="hero-content">
@@ -44,10 +45,9 @@ import SiteLogo from '../components/SiteLogo.astro';
   const video = document.querySelector<HTMLVideoElement>('.hero-video')!;
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let inView = false;
-  let finished = false;
 
   function updatePlayback() {
-    if (finished || video.error) return;
+    if (video.error) return;
     if (!inView || document.hidden || motion.matches) {
       if (!video.paused) video.pause();
       return;
@@ -59,9 +59,6 @@ import SiteLogo from '../components/SiteLogo.astro';
 
   video.addEventListener('playing', () => {
     video.classList.add('is-ready');
-  });
-  video.addEventListener('ended', () => {
-    finished = true;
   });
   video.addEventListener('error', () => {
     video.classList.remove('is-ready');
@@ -87,7 +84,7 @@ import SiteLogo from '../components/SiteLogo.astro';
 <style>
   .hero-image,
   .hero-video {
-    filter: blur(3px);
+    filter: blur(2px);
     transform: scale(1.04);
   }
   .hero-video {
