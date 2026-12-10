@@ -21,6 +21,12 @@
   --paper: #ffdca1;
 }
 
+/* Safari can sample the page background for its status bar and toolbar tint. */
+:root:has(body.is-home),
+body.is-home {
+  background-color: #26372b;
+}
+
 * {
   box-sizing: border-box;
 }
