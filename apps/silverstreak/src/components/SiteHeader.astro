@@ -52,3 +52,48 @@ const { home = false, profile } = Astro.props;
     </>
   )}
 </header>
+
+<style>
+  .masthead {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+    padding: 40px 0 0;
+  }
+  .masthead:not(.home-profile) {
+    --ink: var(--brand-green);
+    color: var(--ink);
+  }
+  .home-link {
+    display: block;
+    width: min(64vw, 310px);
+  }
+  .masthead nav {
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+  }
+  .masthead :global(.profile-menu-links) {
+    font-size: 13px;
+    letter-spacing: normal;
+    text-transform: none;
+    text-align: left;
+  }
+  .home-profile {
+    position: absolute;
+    top: 20px;
+    right: 6vw;
+    z-index: 2;
+    color: #fff;
+    padding: 0;
+  }
+  .home-profile :global(.profile-menu-links) {
+    color: var(--ink);
+  }
+</style>

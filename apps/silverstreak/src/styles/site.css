@@ -5,15 +5,13 @@
 }
 
 :root {
-  color-scheme: light;
-  --paper: #f7e4cb;
+  --paper: var(--page-background);
   --ink: #292820;
   --brand-green: #337243;
   --brand-green-hover: #285a35;
   --font-avenir: 'Avenir Next', 'Helvetica Neue', Arial, sans-serif;
   font-family: 'Ratoon Land', 'Helvetica Neue', Arial, sans-serif;
   color: var(--ink);
-  background: var(--paper);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -22,9 +20,8 @@
 }
 
 /* Safari can sample the page background for its status bar and toolbar tint. */
-:root:has(body.is-home),
 body.is-home {
-  background-color: #26372b;
+  background-color: var(--page-background);
 }
 
 * {
@@ -64,41 +61,12 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
 }
-.masthead {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 24px;
-  padding: 40px 0 0;
-}
-.site-shell:has(main > .story) > .masthead {
-  --ink: var(--brand-green);
-  color: var(--ink);
-}
-.home-link {
-  display: block;
-  width: min(64vw, 310px);
-}
 .site-logo {
   display: block;
   width: 100%;
   aspect-ratio: 1560 / 420;
-}
-.masthead nav {
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 12px 24px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
-}
-.masthead .profile-menu-links {
-  font-size: 13px;
-  letter-spacing: normal;
-  text-transform: none;
-  text-align: left;
+  background: url('/images/silverstreak-wordmark-green.webp') center / contain
+    no-repeat;
 }
 .small-label {
   text-transform: uppercase;
@@ -236,18 +204,6 @@ main:focus {
   letter-spacing: 0.15em;
   color: #fff;
 }
-.home-profile {
-  position: absolute;
-  top: 20px;
-  right: 6vw;
-  z-index: 2;
-  color: #fff;
-  padding: 0;
-}
-.home-profile .profile-menu-links {
-  color: var(--ink);
-}
-
 h1 {
   font-size: clamp(32px, 4vw, 48px);
   line-height: 1.07;
@@ -647,13 +603,6 @@ h1 em {
   --market-rule: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='3' viewBox='0 0 240 3'%3E%3Cpath d='M0 1.5 C6 1.5 9 .75 15 1.2 S23 2 30 1.55 S38 1.85 45 1.6 S54 .65 61 1.2 S68 1.45 76 1.4 S84 2.25 91 1.8 S101 .8 108 1.35 S114 1.8 123 1.5 S136 1.65 143 1.85 S151 .75 158 1.15 S164 1.45 171 1.75 S180 1.05 187 1.2 S193 2.05 200 1.65 S207 1.85 215 1.5 S223 .85 230 1.25 S236 1.5 240 1.5' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E");
   color: var(--ink);
   padding-inline: 0;
-}
-.site-shell:has(.market-page) .masthead {
-  gap: clamp(20px, 3vw, 48px);
-  padding: 10px 4vw 0;
-}
-.site-shell:has(.market-page) .home-link {
-  width: min(74vw, 560px);
 }
 .market-tabs {
   position: relative;

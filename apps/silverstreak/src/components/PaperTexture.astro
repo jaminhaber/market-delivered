@@ -20,6 +20,9 @@ const { fixed = false } = Astro.props;
   .fixed {
     position: fixed;
   }
+  .fixed:not(.has-drawn) {
+    visibility: hidden;
+  }
 </style>
 
 <script>
@@ -152,7 +155,7 @@ const { fixed = false } = Astro.props;
 
     let pixelScale = initialize(gl);
     const draw = () => {
-      if (!pixelScale) return;
+      if (!pixelScale || gl.isContextLost()) return;
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
       if (!width || !height) return;
@@ -166,11 +169,13 @@ const { fixed = false } = Astro.props;
         height / gl.drawingBufferHeight,
       );
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      canvas.classList.add('has-drawn');
     };
 
     canvas.addEventListener('webglcontextlost', (event) => {
       event.preventDefault();
       pixelScale = null;
+      canvas.classList.remove('has-drawn');
     });
     canvas.addEventListener('webglcontextrestored', () => {
       pixelScale = initialize(gl);

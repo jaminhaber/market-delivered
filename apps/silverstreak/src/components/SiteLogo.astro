@@ -5,37 +5,45 @@ interface Props {
 const { home = false } = Astro.props;
 ---
 
-<svg
-  class={home ? 'hero-logo' : 'site-logo'}
-  viewBox="220 380 1560 420"
-  role="img"
-  aria-label="Silverstreak Produce"
->
-  <defs>
-    <!-- SVG luminance masks also work in Safari versions that treat CSS
+{home ? (
+  <svg
+    class="hero-logo"
+    viewBox="220 380 1560 420"
+    role="img"
+    aria-label="Silverstreak Produce"
+  >
+    <defs>
+      <!-- SVG luminance masks also work in Safari versions that treat CSS
              image masks as alpha masks (which renders the opaque rectangle). -->
-    <mask
-      id="hero-lettering"
-      maskUnits="userSpaceOnUse"
+      <mask
+        id="hero-lettering"
+        maskUnits="userSpaceOnUse"
+        x="220"
+        y="380"
+        width="1560"
+        height="420"
+        style="mask-type: luminance"
+      >
+        <image
+          href="/images/silverstreak-logo.png"
+          width="2000"
+          height="1499"
+        />
+      </mask>
+      <linearGradient id="hero-ink" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="78%" stop-color="#ffedce" />
+        <stop offset="78%" stop-color="#fff" />
+      </linearGradient>
+    </defs>
+    <rect
       x="220"
       y="380"
       width="1560"
       height="420"
-      style="mask-type: luminance"
-    >
-      <image href="/images/silverstreak-logo.png" width="2000" height="1499" />
-    </mask>
-    <linearGradient id="hero-ink" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="78%" stop-color="#ffedce" />
-      <stop offset="78%" stop-color="#fff" />
-    </linearGradient>
-  </defs>
-  <rect
-    x="220"
-    y="380"
-    width="1560"
-    height="420"
-    fill={home ? 'url(#hero-ink)' : 'currentColor'}
-    mask="url(#hero-lettering)"
-  />
-</svg>
+      fill="url(#hero-ink)"
+      mask="url(#hero-lettering)"
+    />
+  </svg>
+) : (
+  <span class="site-logo" role="img" aria-label="Silverstreak Produce"></span>
+)}
