@@ -49,6 +49,7 @@ const selectedRun = runs.find((item) => item.run.id === runId);
 const inventoryEditable =
   selectedRun?.run.status === 'scheduled' &&
   new Date(selectedRun.run.cutoffAt) > new Date();
+const canRepeat = inventoryEditable && selectedRun.run.scheduleId;
 ---
 
 <AdminLayout title="Inventory" authorized={authorized} error={error}>
@@ -85,6 +86,12 @@ const inventoryEditable =
     <p>
       Ordering has closed or this market date is underway. Inventory is
       read-only.
+    </p>
+  )}
+  {canRepeat && (
+    <p>
+      Repeating an item updates later open dates on this weekly schedule. Dates
+      with custom prices, quantities, or availability keep those settings.
     </p>
   )}
   {inventoryEditable &&
@@ -138,10 +145,12 @@ const inventoryEditable =
             <input type="checkbox" name="active" checked />
             Available for ordering
           </label>
-          <label class="admin-checkbox">
-            <input type="checkbox" name="repeat" />
-            Use these defaults for future dates
-          </label>
+          {canRepeat && (
+            <label class="admin-checkbox">
+              <input type="checkbox" name="repeat" />
+              Use these defaults for future dates
+            </label>
+          )}
           <Button>Add inventory</Button>
         </form>
       </details>
@@ -200,10 +209,12 @@ const inventoryEditable =
           />
           Available for ordering
         </label>
-        <label class="admin-checkbox">
-          <input type="checkbox" name="repeat" />
-          Use these defaults for future dates
-        </label>
+        {canRepeat && (
+          <label class="admin-checkbox">
+            <input type="checkbox" name="repeat" />
+            Use these defaults for future dates
+          </label>
+        )}
         <Button disabled={!inventoryEditable}>Save inventory</Button>
       </form>
     </details>

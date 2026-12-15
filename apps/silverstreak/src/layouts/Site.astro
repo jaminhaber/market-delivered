@@ -70,7 +70,7 @@ if (previewEnabled) {
       Skip to content
     </a>
     <div class="site-shell">
-      {(!home || profile) && <SiteHeader {home} {profile} />}
+      <SiteHeader {home} {profile} />
       <main id="main" tabindex="-1">
         <slot />
       </main>

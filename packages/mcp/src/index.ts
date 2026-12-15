@@ -1056,7 +1056,7 @@ export function registerMcp(
           'save_inventory',
           {
             description:
-              'Set a run’s estimated inventory and unit prices. Cannot reduce below reserved quantities or edit after cutoff.',
+              'Set inventory and unit price before cutoff. On a weekly run, repeat (default true) also updates the schedule defaults and later open dates, preserving date-specific overrides and reservations. Set repeat to false to edit only this date.',
             inputSchema: inventoryInput,
           },
           (input, { ops }) => call(() => ops.saveInventory(input)),

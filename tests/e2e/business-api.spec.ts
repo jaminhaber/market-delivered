@@ -1265,6 +1265,71 @@ test('browser-origin protection and database constraints hold independently of t
   await customer.request.dispose();
 });
 
+test('repeating a new item fills later open dates on its schedule and preserves date-specific edits', async () => {
+  const { admin, market, produce } = await setup();
+  const schedule = await admin.rpc.admin.saveSchedule.mutate({
+    marketId: market.id,
+    weekday: 4,
+    opensMinute: 900,
+    closesMinute: 1140,
+  });
+  await admin.rpc.admin.runSchedulingJob.mutate();
+  const dates = await db
+    .select()
+    .from(marketRuns)
+    .where(eq(marketRuns.scheduleId, schedule.id))
+    .orderBy(marketRuns.startsAt);
+  expect(dates).toHaveLength(4);
+  const stock = (index: number) =>
+    admin.rpc.admin.inventory.query({ id: dates[index]!.id });
+  const defaults = {
+    runId: dates[1]!.id,
+    produceId: produce.id,
+    priceCents: 400,
+    quantity: 9,
+    repeat: true,
+  };
+  await admin.rpc.admin.saveInventory.mutate(defaults);
+  expect(await stock(0)).toEqual([]);
+  for (const index of [2, 3])
+    expect(await stock(index)).toMatchObject([
+      {
+        produceId: produce.id,
+        priceCents: 400,
+        quantity: 9,
+        reservedQuantity: 0,
+      },
+    ]);
+
+  await admin.rpc.admin.saveInventory.mutate({
+    ...defaults,
+    runId: dates[2]!.id,
+    quantity: 3,
+    repeat: false,
+  });
+  expect(await stock(3)).toMatchObject([{ quantity: 9 }]);
+  await admin.rpc.admin.saveInventory.mutate({
+    ...defaults,
+    quantity: 6,
+    active: false,
+  });
+  expect(await stock(2)).toMatchObject([{ quantity: 3, active: true }]);
+  expect(await stock(3)).toMatchObject([{ quantity: 6, active: false }]);
+
+  await admin.rpc.admin.cancelRun.mutate({ id: dates[3]!.id });
+  await db
+    .update(marketRuns)
+    .set({ cutoffAt: new Date(Date.now() - 60000) })
+    .where(eq(marketRuns.id, dates[1]!.id));
+  await admin.rpc.admin.saveInventory.mutate({
+    ...defaults,
+    runId: dates[0]!.id,
+    quantity: 12,
+  });
+  for (const index of [1, 3])
+    expect(await stock(index)).toMatchObject([{ quantity: 6, active: false }]);
+});
+
 test('scheduled jobs generate upcoming runs concurrently and roll forward without changing orders', async () => {
   const { admin, market, produce } = await setup();
   const schedule = await admin.rpc.admin.saveSchedule.mutate({
@@ -1340,6 +1405,36 @@ test('scheduled jobs generate upcoming runs concurrently and roll forward withou
     priceCents: 450,
     repeat: true,
   });
+  for (const date of generated.slice(1))
+    expect(
+      await admin.rpc.admin.inventory.query({ id: date.id }),
+    ).toMatchObject([{ quantity: 12, priceCents: 450, reservedQuantity: 0 }]);
+  const second = generated[1]!;
+  const [secondStock] = await admin.rpc.admin.inventory.query({
+    id: second.id,
+  });
+  await customer.rpc.orders.place.mutate({
+    runId: second.id,
+    requestId: randomUUID(),
+    items: [{ inventoryId: secondStock!.id, quantity: 5 }],
+  });
+  await admin.rpc.admin.saveInventory.mutate({
+    runId: run.id,
+    produceId: produce.id,
+    quantity: 3,
+    priceCents: 450,
+    repeat: true,
+  });
+  expect(
+    await admin.rpc.admin.inventory.query({ id: second.id }),
+  ).toMatchObject([
+    {
+      id: secondStock!.id,
+      quantity: 5,
+      reservedQuantity: 5,
+      availableQuantity: 0,
+    },
+  ]);
   await runMarketRunsJob(db, 'cli', new Date(+new Date(run.cutoffAt) + 1));
   const next = await db
     .select()
@@ -1352,7 +1447,7 @@ test('scheduled jobs generate upcoming runs concurrently and roll forward withou
     .select()
     .from(inventory)
     .where(eq(inventory.runId, later.id));
-  expect(newStock!.quantity).toBe(12);
+  expect(newStock!.quantity).toBe(3);
   expect(newStock!.priceCents).toBe(450);
   expect(newStock!.reservedQuantity).toBe(0);
   const [oldStock] = await db

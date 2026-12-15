@@ -16,12 +16,16 @@ const { home = false, profile } = Astro.props;
 
 <header class:list={['masthead', { 'home-profile': home }]}>
   {home ? (
-    profile && (
+    profile ? (
       <ProfileMenu
         name={profile.name}
         admin={profile.admin}
         driver={profile.driver}
       />
+    ) : (
+      <a class="home-login" href="/account">
+        Log in
+      </a>
     )
   ) : (
     <>
@@ -41,12 +45,21 @@ const { home = false, profile } = Astro.props;
         >
           About
         </a>
-        {profile && (
+        {profile ? (
           <ProfileMenu
             name={profile.name}
             admin={profile.admin}
             driver={profile.driver}
           />
+        ) : (
+          <a
+            href="/account"
+            aria-current={
+              Astro.url.pathname === '/account' ? 'page' : undefined
+            }
+          >
+            Log in
+          </a>
         )}
       </nav>
     </>
@@ -95,5 +108,12 @@ const { home = false, profile } = Astro.props;
   }
   .home-profile :global(.profile-menu-links) {
     color: var(--ink);
+  }
+  .home-login {
+    padding: 6px 0;
+  }
+  .home-login:hover {
+    text-decoration: underline;
+    text-underline-offset: 5px;
   }
 </style>

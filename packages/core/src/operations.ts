@@ -184,6 +184,87 @@ async function clock(tx: Tx) {
   } = await tx.execute<{ now: Date }>(sql`select clock_timestamp() as now`);
   return new Date(row!.now);
 }
+async function saveInventoryDefaults(
+  tx: Tx,
+  input: z.infer<typeof scheduleInventoryInput>,
+) {
+  const [template] = await tx
+    .insert(s.scheduleInventory)
+    .values(s.networkValues(tx, input))
+    .onConflictDoUpdate({
+      setWhere: s.networkWhere(tx, s.scheduleInventory),
+      target: [s.scheduleInventory.scheduleId, s.scheduleInventory.produceId],
+      set: input,
+    })
+    .returning();
+  return template!;
+}
+async function repeatInventory(
+  tx: Tx,
+  startsAt: Date,
+  input: z.infer<typeof scheduleInventoryInput>,
+) {
+  const { scheduleId, produceId, ...defaults } = input;
+  const [previous] = await tx
+    .select()
+    .from(s.scheduleInventory)
+    .where(
+      s.networkWhere(
+        tx,
+        s.scheduleInventory,
+        and(
+          eq(s.scheduleInventory.scheduleId, scheduleId),
+          eq(s.scheduleInventory.produceId, produceId),
+        ),
+      ),
+    );
+  await saveInventoryDefaults(tx, input);
+
+  // The scheduler has already created several weeks of orderable dates.
+  const later = await tx
+    .select({ runId: s.marketRuns.id })
+    .from(s.marketRuns)
+    .where(
+      s.networkWhere(
+        tx,
+        s.marketRuns,
+        and(
+          eq(s.marketRuns.scheduleId, scheduleId),
+          gt(s.marketRuns.startsAt, startsAt),
+          eq(s.marketRuns.status, 'scheduled'),
+          gt(s.marketRuns.cutoffAt, await clock(tx)),
+        ),
+      ),
+    )
+    .orderBy(asc(s.marketRuns.id))
+    .for('update');
+  if (!later.length) return;
+  const insert = tx.insert(s.inventory).values(
+    s.networkValues(
+      tx,
+      later.map(({ runId }) => ({ runId, produceId, ...defaults })),
+    ),
+  );
+  // Only rows still matching the old defaults inherit changes. A different
+  // price, quantity or availability is an override for that particular date.
+  if (!previous) return insert.onConflictDoNothing();
+  await insert.onConflictDoUpdate({
+    target: [s.inventory.runId, s.inventory.produceId],
+    setWhere: s.networkWhere(
+      tx,
+      s.inventory,
+      and(
+        eq(s.inventory.priceCents, previous.priceCents),
+        eq(s.inventory.quantity, previous.quantity),
+        eq(s.inventory.active, previous.active),
+      ),
+    ),
+    set: {
+      ...defaults,
+      quantity: sql`greatest(${s.inventory.reservedQuantity}, ${defaults.quantity})`,
+    },
+  });
+}
 async function purchaseVersion(tx: Tx, previous: Date[]) {
   // JSON/JavaScript timestamps have millisecond precision; every write advances it.
   const now = await clock(tx);
@@ -623,20 +704,9 @@ export function operations(db: s.Database, actor: Actor) {
             s.networkWhere(tx, s.produce, eq(s.produce.id, input.produceId)),
           );
         ensure(item, 'Produce not found', 'NOT_FOUND');
-        const [template] = await tx
-          .insert(s.scheduleInventory)
-          .values(s.networkValues(tx, input))
-          .onConflictDoUpdate({
-            setWhere: s.networkWhere(tx, s.scheduleInventory),
-            target: [
-              s.scheduleInventory.scheduleId,
-              s.scheduleInventory.produceId,
-            ],
-            set: input,
-          })
-          .returning();
+        const template = await saveInventoryDefaults(tx, input);
         await audit(tx, actor, 'schedule_inventory.saved', schedule.id);
-        return template!;
+        return template;
       });
     },
     async createMarket(input: z.infer<typeof marketInput>) {
@@ -867,6 +937,28 @@ export function operations(db: s.Database, actor: Actor) {
     async saveInventory(input: z.infer<typeof inventoryInput>) {
       admin();
       return db.transaction(async (tx) => {
+        // Lock the schedule before any runs, serializing repeats with each
+        // other and with the job that generates dates from the defaults.
+        if (input.repeat)
+          await tx
+            .select({ id: s.marketSchedules.id })
+            .from(s.marketSchedules)
+            .innerJoin(
+              s.marketRuns,
+              s.networkWhere(
+                tx,
+                s.marketRuns,
+                eq(s.marketRuns.scheduleId, s.marketSchedules.id),
+              ),
+            )
+            .where(
+              s.networkWhere(
+                tx,
+                s.marketSchedules,
+                eq(s.marketRuns.id, input.runId),
+              ),
+            )
+            .for('update', { of: s.marketSchedules });
         const run = await lockRun(tx, input.runId);
         ensure(
           run.status === 'scheduled' && run.cutoffAt > (await clock(tx)),
@@ -896,17 +988,10 @@ export function operations(db: s.Database, actor: Actor) {
           !existing || input.quantity >= existing.reservedQuantity,
           'Quantity cannot be below existing reservations',
         );
+        const { runId, repeat, ...stock } = input;
         const [entry] = await tx
           .insert(s.inventory)
-          .values(
-            s.networkValues(tx, {
-              runId: input.runId,
-              produceId: input.produceId,
-              priceCents: input.priceCents,
-              quantity: input.quantity,
-              active: input.active,
-            }),
-          )
+          .values(s.networkValues(tx, { runId, ...stock }))
           .onConflictDoUpdate({
             setWhere: s.networkWhere(tx, s.inventory),
             target: [s.inventory.runId, s.inventory.produceId],
@@ -917,30 +1002,11 @@ export function operations(db: s.Database, actor: Actor) {
             },
           })
           .returning();
-        if (input.repeat && run.scheduleId)
-          await tx
-            .insert(s.scheduleInventory)
-            .values(
-              s.networkValues(tx, {
-                scheduleId: run.scheduleId,
-                produceId: input.produceId,
-                priceCents: input.priceCents,
-                quantity: input.quantity,
-                active: input.active,
-              }),
-            )
-            .onConflictDoUpdate({
-              setWhere: s.networkWhere(tx, s.scheduleInventory),
-              target: [
-                s.scheduleInventory.scheduleId,
-                s.scheduleInventory.produceId,
-              ],
-              set: {
-                priceCents: input.priceCents,
-                quantity: input.quantity,
-                active: input.active,
-              },
-            });
+        if (repeat && run.scheduleId)
+          await repeatInventory(tx, run.startsAt, {
+            scheduleId: run.scheduleId,
+            ...stock,
+          });
         await audit(tx, actor, 'inventory.saved', entry!.id);
         return entry!;
       });
