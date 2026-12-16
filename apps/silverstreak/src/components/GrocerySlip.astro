@@ -243,7 +243,10 @@ const Title = live ? 'h2' : 'h1';
     align-self: start;
     /* Reserve 0.6em per character in the label font. */
     --line-width: 75cqi;
-    font-size: min(24px, var(--line-width) / max(22.4, var(--characters) * 0.6));
+    font-size: min(
+      24px,
+      var(--line-width) / max(22.4, var(--characters) * 0.6)
+    );
     white-space: nowrap;
   }
 

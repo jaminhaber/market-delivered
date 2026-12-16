@@ -1,18 +1,20 @@
 import { lookupZipCoordinates } from './zip-codes.js';
 import { addressInput } from './addresses.js';
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  randomBytes,
-} from 'node:crypto';
+import { encrypt, decrypt } from './credential-encryption.js';
+import { provisionStorefront } from './storefront-credentials.js';
 import { and, eq, asc, sql, isNull } from 'drizzle-orm';
 import * as s from '@market/db';
 import { z } from 'zod';
 import { ensure } from './operations.js';
 import type { EmailConfig } from './email.js';
 
+const optionalEmail = z.string().trim().email().max(254).optional();
 export const networkInput = z.object({
+  emailFrom: optionalEmail.describe(
+    'Verified business sender. Configure before sending account or invitation emails.',
+  ),
+  emailReplyTo: optionalEmail,
+  supportEmail: optionalEmail,
   name: z.string().trim().min(2).max(150),
   frontendOrigin: z
     .url()
@@ -37,7 +39,6 @@ export const networkInput = z.object({
     .max(80)
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
 });
-const optionalEmail = z.string().trim().email().max(254).nullable().optional();
 export const locationInput = z.object({
   city: z.string().trim().min(1).max(100).nullable().optional(),
   region: addressInput.shape.region.nullable().optional(),
@@ -76,9 +77,11 @@ export const networkSettingsInput = z
       .optional()
       .describe('Network slug. Only global administrators can change it.'),
     frontendOrigin: networkInput.shape.frontendOrigin,
-    supportEmail: optionalEmail.describe(
-      'Public customer support email; null clears it.',
-    ),
+    supportEmail: networkInput.shape.supportEmail
+      .nullable()
+      .describe(
+        'Optional support contact for network records. This does not route email or control storefront pages.',
+      ),
     supportPhone: z
       .string()
       .trim()
@@ -112,9 +115,11 @@ export const networkSettingsInput = z
       .describe(
         'US address and new-market timezone defaults, plus an optional Places search bias. Supplied fields merge; null clears all defaults. This does not restrict delivery eligibility.',
       ),
-    emailReplyTo: optionalEmail.describe(
-      'Reply-to address for app emails; defaults to supportEmail when unset.',
-    ),
+    emailReplyTo: networkInput.shape.emailReplyTo
+      .nullable()
+      .describe(
+        'Optional reply-to override for app emails. Defaults to the sender.',
+      ),
     name: z
       .string()
       .trim()
@@ -122,16 +127,7 @@ export const networkSettingsInput = z
       .max(150)
       .optional()
       .describe('Business name used in platform records and email identity.'),
-    emailFrom: z
-      .string()
-      .trim()
-      .max(254)
-      .refine(
-        (v) => !v || /^[^\r\n<>]+@[^\s<>]+\.[^\s<>]+$/.test(v),
-        'Enter a sender email address',
-      )
-      .nullable()
-      .optional(),
+    emailFrom: networkInput.shape.emailFrom.nullable(),
     emailKey: z
       .string()
       .trim()
@@ -140,7 +136,7 @@ export const networkSettingsInput = z
       .nullable()
       .optional()
       .describe(
-        'Write-only Resend API key override, encrypted at rest. null restores the platform key. Responses only return hasEmailKey.',
+        'Write-only Resend API key for invitations only, encrypted at rest. null restores the platform key. Responses only return hasEmailKey.',
       ),
   })
   .refine(
@@ -223,44 +219,18 @@ export async function resolveNetwork(db: s.Database, selector?: string) {
   ensure(network, 'Network not found', 'NOT_FOUND');
   return network;
 }
-function encrypt(secret: string, networkId: string, value: string) {
-  ensure(
-    secret.length >= 32,
-    'Network credential encryption requires the server auth secret',
-  );
-  const iv = randomBytes(12),
-    cipher = createCipheriv(
-      'aes-256-gcm',
-      createHash('sha256')
-        .update('market-delivered:network-email:v1\0')
-        .update(secret)
-        .digest(),
-      iv,
-    );
-  cipher.setAAD(Buffer.from(networkId));
-  return Buffer.concat([
-    iv,
-    cipher.update(value),
-    cipher.final(),
-    cipher.getAuthTag(),
-  ]).toString('base64');
-}
-function decrypt(secret: string, networkId: string, value: string) {
-  const data = Buffer.from(value, 'base64'),
-    decipher = createDecipheriv(
-      'aes-256-gcm',
-      createHash('sha256')
-        .update('market-delivered:network-email:v1\0')
-        .update(secret)
-        .digest(),
-      data.subarray(0, 12),
-    );
-  decipher.setAAD(Buffer.from(networkId));
-  decipher.setAuthTag(data.subarray(-16));
-  return Buffer.concat([
-    decipher.update(data.subarray(12, -16)),
-    decipher.final(),
-  ]).toString();
+// Authentication always uses the platform provider. Only invitations may
+// load a separate provider key for this business.
+export function networkMailIdentity(network: {
+  name: string;
+  emailFrom?: string | null;
+  emailReplyTo?: string | null;
+}) {
+  return {
+    appName: network.name,
+    emailFrom: network.emailFrom || undefined,
+    emailReplyTo: network.emailReplyTo || network.emailFrom || undefined,
+  };
 }
 export async function networkEmailConfig(
   db: s.Database,
@@ -274,11 +244,14 @@ export async function networkEmailConfig(
   ensure(n, 'Network not found', 'NOT_FOUND');
   return {
     production: defaults.production,
-    appName: n.name,
-    emailReplyTo: n.emailReplyTo || n.supportEmail || undefined,
-    emailFrom: n.emailFrom || defaults.emailFrom,
+    ...networkMailIdentity(n),
     resendKey: n.emailKeyEncrypted
-      ? decrypt(defaults.secret, networkId, n.emailKeyEncrypted)
+      ? decrypt(
+          'network-email',
+          defaults.secret,
+          networkId,
+          n.emailKeyEncrypted,
+        )
       : defaults.resendKey,
   };
 }
@@ -321,13 +294,17 @@ export function networkOperations(
         .where(isNull(s.networks.deletedAt))
         .orderBy(asc(s.networks.name));
     },
-    async create(input: z.infer<typeof networkInput>) {
+    async create(
+      input: z.infer<typeof networkInput>,
+      storefrontEncryptionSecret: string,
+    ) {
       global();
       return db.transaction(async (tx) => {
         const [n] = await tx
           .insert(s.networks)
           .values(input)
           .returning(networkColumns);
+        await provisionStorefront(tx, n!.id, storefrontEncryptionSecret);
         await tx.insert(s.auditEvents).values({
           networkId: n!.id,
           actorId: actor.id,
@@ -343,7 +320,16 @@ export function networkOperations(
     },
     async update(input: z.infer<typeof networkSettingsInput>) {
       const networkId = admin();
-      if (input.slug !== undefined) global();
+      // These settings determine where account links go and who sends them.
+      if (
+        input.slug !== undefined ||
+        input.frontendOrigin !== undefined ||
+        input.emailFrom !== undefined ||
+        input.emailKey !== undefined ||
+        input.emailReplyTo !== undefined ||
+        input.supportEmail !== undefined
+      )
+        global();
       const { autocompleteBias: bias, ...locationDefaults } =
         input.location || {};
       let location: Partial<s.NetworkLocation> | null | undefined =
@@ -406,7 +392,12 @@ export function networkOperations(
                   emailKeyEncrypted:
                     input.emailKey === null
                       ? null
-                      : encrypt(secret, networkId, input.emailKey),
+                      : encrypt(
+                          'network-email',
+                          secret,
+                          networkId,
+                          input.emailKey,
+                        ),
                 }
               : {}),
           })

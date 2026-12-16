@@ -1,0 +1,64 @@
+---
+import Site from '../../../../layouts/Site.astro';
+import { marketConfig } from '../../../../server/market';
+
+if (
+  Astro.params.networkId !== marketConfig().networkId ||
+  !['login', 'connect', 'authorize'].includes(Astro.params.page || '')
+)
+  return new Response(null, { status: 404 });
+Astro.response.headers.set('Referrer-Policy', 'no-referrer');
+Astro.response.headers.set('X-Frame-Options', 'DENY');
+Astro.response.headers.set('Content-Security-Policy', "frame-ancestors 'none'");
+---
+
+<Site title="Assistant connections — Silverstreak">
+  <section class="shop-page" id="assistant-root">
+    <p role="status">Loading assistant connections…</p>
+  </section>
+</Site>
+<script>
+  import '../../../../assistant';
+</script>
+<style is:global>
+  #assistant-root :is(.panel, form, label, .mcp-setup, .mcp-choices) {
+    display: grid;
+    gap: 1rem;
+  }
+  #assistant-root .account-page {
+    max-width: 42rem;
+    margin: auto;
+  }
+  #assistant-root :is(input, button, select) {
+    font: inherit;
+    padding: 0.65rem;
+    border-radius: 0.4rem;
+    border: 1px solid currentColor;
+    max-width: 100%;
+  }
+  #assistant-root button {
+    background: var(--brand-green);
+    color: white;
+    cursor: pointer;
+  }
+  #assistant-root button.secondary {
+    background: transparent;
+    color: inherit;
+  }
+  #assistant-root .empty-notice {
+    display: none;
+  }
+  #assistant-root .inline-actions {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  #assistant-root pre {
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  #assistant-root .error {
+    color: #922a19;
+  }
+</style>

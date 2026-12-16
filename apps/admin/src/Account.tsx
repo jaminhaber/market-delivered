@@ -2,12 +2,27 @@ import { useState, type FormEvent } from 'react';
 import { authClient as adminClient, oauthClient, oauthPagePath } from './auth';
 import { Panel, useAction } from './ui';
 
-export function AuthForm({ oauth = false }: { oauth?: boolean }) {
+export function AuthForm({
+  oauth = false,
+  brand = 'Market Delivered',
+}: {
+  oauth?: boolean;
+  brand?: string;
+}) {
   const authClient = oauth ? oauthClient : adminClient;
   const params = new URLSearchParams(location.search);
+  const authorization = new URLSearchParams(params);
+  authorization.delete('token');
+  authorization.delete('error');
+  const search =
+    params.has('token') || params.has('error')
+      ? authorization.size
+        ? '?' + authorization.toString()
+        : ''
+      : location.search;
   const returnTo = oauth
     ? params.has('client_id')
-      ? oauthPagePath('authorize') + location.search
+      ? oauthPagePath('authorize') + search
       : oauthPagePath('connect')
     : '/';
   const token = params.get('token') || '';
@@ -31,7 +46,7 @@ export function AuthForm({ oauth = false }: { oauth?: boolean }) {
                   email,
                   redirectTo:
                     location.origin +
-                    (oauth ? oauthPagePath('login') + location.search : '/'),
+                    (oauth ? oauthPagePath('login') + search : '/'),
                 })
               : await authClient.resetPassword({
                   newPassword: password,
@@ -63,7 +78,7 @@ export function AuthForm({ oauth = false }: { oauth?: boolean }) {
       title={
         mode === 'signin'
           ? oauth
-            ? 'Sign in to Market Delivered'
+            ? `Sign in to ${brand}`
             : 'Administrator sign in'
           : mode === 'forgot'
             ? 'Reset your password'
@@ -72,7 +87,7 @@ export function AuthForm({ oauth = false }: { oauth?: boolean }) {
     >
       <p>
         {oauth
-          ? 'Sign in with your existing Market Delivered account.'
+          ? `Sign in with your existing ${brand} account.`
           : 'Sign in with your Market Delivered global administrator account.'}
       </p>
       {notice}

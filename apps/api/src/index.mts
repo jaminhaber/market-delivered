@@ -7,6 +7,7 @@ await startServer((db, env) =>
     {
       secret: env.BETTER_AUTH_SECRET,
       adminSecret: env.ADMIN_AUTH_SECRET,
+      storefrontEncryptionSecret: env.STOREFRONT_ENCRYPTION_SECRET,
       adminOrigin: env.ADMIN_ORIGIN,
       production: process.env.NODE_ENV === 'production',
       resendKey: env.RESEND_API_KEY,

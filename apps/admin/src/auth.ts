@@ -4,7 +4,7 @@ export const authClient = createAuthClient({
   basePath: '/admin/auth',
 });
 
-const networkId = location.pathname.match(
+export const networkId = location.pathname.match(
   /^\/oauth\/networks\/([0-9a-f-]+)\//,
 )?.[1];
 export const oauthBasePath = networkId

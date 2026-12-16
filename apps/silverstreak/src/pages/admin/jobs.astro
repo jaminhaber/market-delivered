@@ -34,18 +34,14 @@ try {
 <AdminLayout title="Jobs" authorized={authorized} error={error}>
   <p>
     Recent scheduling and market-closing jobs for Silverstreak. Showing the
-    latest 20 {includeEmpty ? 'runs' : 'runs with changes'}.
+    latest 20 {includeEmpty ? 'runs' : 'runs with changes or failures'}.
   </p>
   <form method="post">
     <input type="hidden" name="intent" value="run-jobs" />
     <Button>Run scheduling job</Button>
   </form>
   {!jobs.length ? (
-    <p>
-      {includeEmpty
-        ? 'No job runs yet.'
-        : 'No job runs have changed any entities yet.'}
-    </p>
+    <p>{includeEmpty ? 'No job runs yet.' : 'No changes or failures yet.'}</p>
   ) : (
     <div
       class="admin-table-wrap"

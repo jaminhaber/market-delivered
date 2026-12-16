@@ -44,6 +44,10 @@ per request and pass it to `registerMcp` with a route path. The network UUID is
 stored in the OAuth grant reference and enforced alongside the token audience.
 Network tools default to that network and reject arguments selecting another one.
 Global platform tools are unavailable through network-bound connections.
+Set `config.storefrontEncryptionSecret` to the API's dedicated platform key
+when registering the server. Creating a network generates a storefront key.
+The [global dashboard](../../docs/configuration.md#storefront-credentials)
+handles its one-time display.
 
 Apps can import the lightweight proxy without importing database or MCP SDK code:
 

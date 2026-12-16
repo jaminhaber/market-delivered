@@ -8,12 +8,18 @@ import {
   networkSettingsInput,
   membershipInput,
 } from './networks.js';
+import {
+  changeCredential,
+  type StorefrontCredentials,
+} from './storefront-credentials.js';
 import type { Actor } from './operations.js';
 
 export type AdminContext = {
   db: s.Database;
   actor: Actor | null;
   secret: string;
+  storefrontEncryptionSecret: string;
+  credentials: StorefrontCredentials;
   production?: boolean;
 };
 const t = initTRPC.context<AdminContext>().create({
@@ -63,6 +69,14 @@ export const adminRouter = t.router({
         }
       : null,
   ),
+  storefronts: t.router({
+    list: globalAdmin.query(({ ctx }) => ctx.credentials.list()),
+    change: globalAdmin
+      .input(changeCredential)
+      .mutation(({ ctx, input }) =>
+        ctx.credentials.change(ctx.actor.id, input),
+      ),
+  }),
   networks: t.router({
     statistics: globalAdmin.query(({ ctx }) =>
       ctx.db
@@ -110,7 +124,7 @@ export const adminRouter = t.router({
     list: globalAdmin.query(({ ctx }) => ops(ctx).list()),
     create: globalAdmin.input(networkInput).mutation(({ ctx, input }) => {
       checkOrigin(ctx, input.frontendOrigin);
-      return ops(ctx).create(input);
+      return ops(ctx).create(input, ctx.storefrontEncryptionSecret);
     }),
     get: globalAdmin
       .input(id)

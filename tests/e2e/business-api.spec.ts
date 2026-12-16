@@ -1,3 +1,4 @@
+import { checkoutReview } from '@market/core/checkout';
 import { createRequire } from 'node:module';
 import { connectAssistant } from './oauth';
 import { createOAuth } from '../../packages/core/src/oauth-routes.js';
@@ -31,6 +32,7 @@ import {
   orders,
   inventory,
   orderItems,
+  produce as products,
   orderEvents,
   oauthAccessToken,
   marketSchedules,
@@ -93,6 +95,40 @@ function api(request: APIRequestContext, network?: string, origin = baseURL) {
     ],
   });
 }
+async function place(
+  rpc: ReturnType<typeof api>,
+  input: Omit<Parameters<typeof rpc.orders.place.mutate>[0], 'review'>,
+) {
+  // Test fixtures also include dates outside the storefront's booking window.
+  const [me, [run], stock] = await Promise.all([
+    rpc.me.query(),
+    db.select().from(marketRuns).where(eq(marketRuns.id, input.runId)),
+    db
+      .select({
+        id: inventory.id,
+        priceCents: inventory.priceCents,
+        name: products.name,
+        unit: products.unit,
+      })
+      .from(inventory)
+      .innerJoin(products, eq(inventory.produceId, products.id))
+      .where(eq(inventory.runId, input.runId)),
+  ]);
+  const review =
+    run && me?.customer
+      ? checkoutReview(
+          run,
+          me.name,
+          me.customer,
+          input.items.map((item) => ({
+            ...item,
+            ...stock.find((row) => row.id === item.inventoryId)!,
+          })),
+        )
+      : '0'.repeat(64);
+  return rpc.orders.place.mutate({ ...input, review });
+}
+
 async function invite(email: string, role = 'customer') {
   const token = randomBytes(32).toString('hex');
   const [row] = await db
@@ -214,12 +250,12 @@ test('concurrent orders cannot oversell, retries are idempotent, cancellation re
     b = await actor();
   const requestId = randomUUID();
   const results = await Promise.allSettled([
-    a.rpc.orders.place.mutate({
+    place(a.rpc, {
       runId: run.id,
       requestId,
       items: [{ inventoryId: stock.id, quantity: 1 }],
     }),
-    b.rpc.orders.place.mutate({
+    place(b.rpc, {
       runId: run.id,
       requestId: randomUUID(),
       items: [{ inventoryId: stock.id, quantity: 1 }],
@@ -228,7 +264,7 @@ test('concurrent orders cannot oversell, retries are idempotent, cancellation re
   expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
   const winner = results[0]!.status === 'fulfilled' ? a : b;
   const order = (await winner.rpc.orders.mine.query())[0]!;
-  const retried = await winner.rpc.orders.place.mutate({
+  const retried = await place(winner.rpc, {
     runId: run.id,
     requestId: order.requestId,
     items: [{ inventoryId: stock.id, quantity: 1 }],
@@ -242,7 +278,7 @@ test('concurrent orders cannot oversell, retries are idempotent, cancellation re
     .where(eq(inventory.id, stock.id));
   expect(row!.reservedQuantity).toBe(0);
   const loser = winner === a ? b : a;
-  await loser.rpc.orders.place.mutate({
+  await place(loser.rpc, {
     runId: run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: stock.id, quantity: 1 }],
@@ -257,7 +293,7 @@ test('server enforces cutoffs, ownership, driver approval, and transitions', asy
     other = await actor(),
     driver = await actor('driver'),
     driver2 = await actor('driver');
-  const order = await customer.rpc.orders.place.mutate({
+  const order = await place(customer.rpc, {
     runId: run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: stock.id, quantity: 1 }],
@@ -302,7 +338,7 @@ test('server enforces cutoffs, ownership, driver approval, and transitions', asy
     'CONFLICT',
   );
   await rejectCode(
-    other.rpc.orders.place.mutate({
+    place(other.rpc, {
       runId: run.id,
       requestId: randomUUID(),
       items: [{ inventoryId: stock.id, quantity: 1 }],
@@ -343,19 +379,95 @@ test('server enforces cutoffs, ownership, driver approval, and transitions', asy
   );
 });
 
+test('customer responses hide operational data and retries protect reviewed details', async () => {
+  const { run, stock } = await setup(2);
+  const customer = await actor(),
+    driver = await actor('driver');
+  const terms = {
+    runId: run.id,
+    requestId: randomUUID(),
+    items: [{ inventoryId: stock.id, quantity: 2 }],
+  };
+  const me = (await customer.rpc.me.query())!;
+  const item = (
+    await customer.rpc.markets.inventory.query({ id: run.id })
+  ).find((i) => i.id === stock.id)!;
+  const review = checkoutReview(run, me.name, me.customer!, [
+    { ...item, inventoryId: stock.id, quantity: 2 },
+  ]);
+  const input = { ...terms, review };
+  await customer.rpc.profile.save.mutate({
+    ...me.customer!,
+    name: me.name,
+    street: '99 Delivery Street',
+    country: 'US',
+  });
+  await rejectCode(
+    customer.rpc.orders.place.mutate(input),
+    'PRECONDITION_FAILED',
+  );
+  expect(await customer.rpc.orders.mine.query()).toEqual([]);
+  const updated = (await customer.rpc.me.query())!;
+  input.review = checkoutReview(run, updated.name, updated.customer!, [
+    { ...item, inventoryId: stock.id, quantity: 2 },
+  ]);
+  const placed = await customer.rpc.orders.place.mutate(input);
+  expect(placed).not.toHaveProperty('cashNote');
+  await driver.rpc.driver.claim.mutate({ id: placed.id });
+  expect((await customer.rpc.orders.mine.query())[0]!.canCancel).toBe(true);
+  await closeCutoff(run.id);
+  expect((await customer.rpc.orders.place.mutate(input)).id).toBe(placed.id);
+  await rejectCode(
+    customer.rpc.orders.place.mutate({
+      ...input,
+      items: [{ inventoryId: stock.id, quantity: 1 }],
+    }),
+    'CONFLICT',
+  );
+  await driver.rpc.driver.start.mutate({ id: placed.id });
+  const line = (await driver.rpc.driver.detail.query({ id: placed.id }))
+    .items[0]!;
+  await driver.rpc.driver.purchase.mutate({
+    orderId: placed.id,
+    orderItemId: line.id,
+    quantity: 1,
+    totalCostCents: 199,
+  });
+  await driver.rpc.driver.finish.mutate({ id: placed.id });
+  for (const [order] of [
+    await customer.rpc.orders.mine.query(),
+    await customer.rpc.orders.list.query({ scope: 'mine' }),
+  ]) {
+    expect(order).toMatchObject({
+      canCancel: false,
+      items: [{ quantity: 2, fulfilledQuantity: 1 }],
+    });
+    for (const key of [
+      'driver',
+      'driverId',
+      'events',
+      'cashNote',
+      'cashRecordedBy',
+    ])
+      expect(order).not.toHaveProperty(key);
+    expect(order!.items[0]).not.toHaveProperty('actualCostCents');
+  }
+  await rejectCode(customer.rpc.farms.list.query(), 'FORBIDDEN');
+});
+
 test('immutable order snapshots, invalid inventory, cross-run items, and run cancellation', async () => {
   const { admin, run, stock } = await setup(),
     customer = await actor();
   const second = await setup();
   await rejectCode(
-    customer.rpc.orders.place.mutate({
+    place(customer.rpc, {
       runId: run.id,
       requestId: randomUUID(),
       items: [{ inventoryId: second.stock.id, quantity: 1 }],
     }),
     'BAD_REQUEST',
   );
-  const order = await customer.rpc.orders.place.mutate({
+  const order = await place(customer.rpc, {
     runId: run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: stock.id, quantity: 2 }],
@@ -434,6 +546,8 @@ test('MCP invitations email usable signup links and revoke failed sends', async 
   const { token } = await connectAssistant(admin.email, password);
   const config = {
     secret: randomBytes(32).toString('hex'),
+    storefrontEncryptionSecret:
+      'only-for-tests-independent-platform-key-0123456789',
     adminSecret: 'e2e-admin-only-secret-not-for-production-123456789',
     adminOrigin: 'http://localhost:5190',
     baseURL,
@@ -446,6 +560,8 @@ test('MCP invitations email usable signup links and revoke failed sends', async 
   const unconfigured = Fastify();
   const missingConfig = {
     secret: config.secret,
+    storefrontEncryptionSecret:
+      'only-for-tests-independent-platform-key-0123456789',
     adminSecret: config.adminSecret,
     adminOrigin: config.adminOrigin,
   };
@@ -793,7 +909,7 @@ test('authenticated MCP schedules markets and inventory; invalid, expired, revok
   ).toEqual([]);
   const customer = await actor();
   const publicStock = await admin.rpc.markets.inventory.query({ id: run.id });
-  const placedOrder = await customer.rpc.orders.place.mutate({
+  const placedOrder = await place(customer.rpc, {
     runId: run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: publicStock[0]!.id, quantity: 2 }],
@@ -881,7 +997,7 @@ test('authenticated MCP schedules markets and inventory; invalid, expired, revok
       (row: { produceId: string }) => row.produceId === produce.id,
     ).reservedQuantity,
   ).toBe(2);
-  await customer.rpc.orders.place.mutate({
+  await place(customer.rpc, {
     runId: run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: publicStock[0]!.id, quantity: 1 }],
@@ -1118,6 +1234,8 @@ test('public inventory scopes data and shares cached DB reads until expiry', asy
     observed,
     {
       secret: 'public-inventory-test-secret-at-least-32-characters',
+      storefrontEncryptionSecret:
+        'only-for-tests-independent-platform-key-0123456789',
       adminSecret: 'public-inventory-admin-secret-at-least-32-characters',
       adminOrigin: 'http://localhost:5190',
     },
@@ -1239,7 +1357,7 @@ test('browser-origin protection and database constraints hold independently of t
   });
   expect(denied.status()).toBe(403);
   await rejectCode(
-    customer.rpc.orders.place.mutate({
+    place(customer.rpc, {
       runId: randomUUID(),
       requestId: randomUUID(),
       items: [],
@@ -1393,7 +1511,7 @@ test('scheduled jobs generate upcoming runs concurrently and roll forward withou
   expect(stock!.quantity).toBe(10);
   expect(stock!.reservedQuantity).toBe(0);
   const customer = await actor();
-  const order = await customer.rpc.orders.place.mutate({
+  const order = await place(customer.rpc, {
     runId: run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: stock!.id, quantity: 2 }],
@@ -1413,7 +1531,7 @@ test('scheduled jobs generate upcoming runs concurrently and roll forward withou
   const [secondStock] = await admin.rpc.admin.inventory.query({
     id: second.id,
   });
-  await customer.rpc.orders.place.mutate({
+  await place(customer.rpc, {
     runId: second.id,
     requestId: randomUUID(),
     items: [{ inventoryId: secondStock!.id, quantity: 5 }],
@@ -1476,6 +1594,66 @@ test('scheduled jobs generate upcoming runs concurrently and roll forward withou
     }),
     'FORBIDDEN',
   );
+});
+
+test('editing weekly hours reuses unsold runs and preserves sales and cancellations', async () => {
+  const { admin, market, produce } = await setup();
+  const hours = {
+    marketId: market.id,
+    weekday: 5,
+    opensMinute: 540,
+    closesMinute: 780,
+    cutoffMinutes: 0,
+  };
+  const schedule = await admin.rpc.admin.saveSchedule.mutate(hours);
+  await admin.rpc.admin.saveScheduleInventory.mutate({
+    scheduleId: schedule.id,
+    produceId: produce.id,
+    quantity: 3,
+    priceCents: 350,
+  });
+  await admin.rpc.admin.runSchedulingJob.mutate();
+  const dates = () =>
+    db
+      .select()
+      .from(marketRuns)
+      .where(eq(marketRuns.scheduleId, schedule.id))
+      .orderBy(marketRuns.startsAt);
+  const before = await dates();
+  expect(before).toHaveLength(4);
+  const [sold, empty, cancelled] = before;
+  const line = (await admin.rpc.admin.inventory.query({ id: sold!.id }))[0]!;
+  const emptyStock = (
+    await admin.rpc.admin.inventory.query({ id: empty!.id })
+  )[0]!;
+  await place(admin.rpc, {
+    runId: sold!.id,
+    requestId: randomUUID(),
+    items: [{ inventoryId: line.id, quantity: 1 }],
+  });
+  await admin.rpc.admin.cancelRun.mutate({ id: cancelled!.id });
+  const preview = (await admin.rpc.admin.schedules.query()).find(
+    (row) => row.schedule.id === schedule.id,
+  );
+  expect(preview?.dates.map((date) => date.hasOrders)).toEqual([
+    true,
+    false,
+    false,
+  ]);
+  await admin.rpc.admin.saveSchedule.mutate({ ...hours, opensMinute: 600 });
+  await admin.rpc.admin.runSchedulingJob.mutate();
+  const after = await dates();
+  expect(after).toHaveLength(5);
+  expect(after[0]).toEqual(sold);
+  expect(after[1]!.id).toBe(empty!.id);
+  expect(+after[1]!.startsAt - +empty!.startsAt).toBe(3600000);
+  expect(after[2]).toMatchObject({ id: cancelled!.id, status: 'cancelled' });
+  expect(await admin.rpc.admin.inventory.query({ id: empty!.id })).toEqual([
+    emptyStock,
+  ]);
+  expect(
+    new Set(after.map((row) => row.startsAt.toISOString().slice(0, 10))).size,
+  ).toBe(5);
 });
 
 test('recurrence respects Pacific DST, Thanksgiving, cancellations, and paused schedules', async () => {
@@ -1594,7 +1772,7 @@ test('cron job endpoint rejects unauthorized callers, records results, and skips
   expect(logged!.finishedAt).not.toBeNull();
   await db.transaction(async (tx) => {
     await tx.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtext(${MARKET_RUNS_JOB}))`,
+      sql`SELECT pg_advisory_xact_lock(hashtext(${MARKET_RUNS_JOB}),hashtext(${TEST_NETWORK_ID}))`,
     );
     const overlap = await admin.request.get(endpoint, {
       headers: {
@@ -1603,7 +1781,10 @@ test('cron job endpoint rejects unauthorized callers, records results, and skips
       },
     });
     expect(overlap.status()).toBe(200);
-    expect(await overlap.json()).toMatchObject({ status: 'skipped', id: null });
+    expect(await overlap.json()).toMatchObject({
+      status: 'skipped',
+      skippedNetworkIds: [TEST_NETWORK_ID],
+    });
     expect(
       await db
         .select()
@@ -1621,6 +1802,28 @@ test('failed scheduling jobs roll back changes, retain failure history, and can 
     opensMinute: 540,
     closesMinute: 780,
   });
+  const [later] = await db
+    .insert(networks)
+    .values({ name: 'Independent test shop', slug: unique('separate') })
+    .returning();
+  const [laterMarket] = await db
+    .insert(markets)
+    .values({
+      networkId: later!.id,
+      name: 'Weekly',
+      address: '123 Main Street',
+    })
+    .returning();
+  const [laterSchedule] = await db
+    .insert(marketSchedules)
+    .values({
+      networkId: later!.id,
+      marketId: laterMarket!.id,
+      weekday: 5,
+      opensMinute: 540,
+      closesMinute: 780,
+    })
+    .returning();
   await db
     .update(markets)
     .set({ timezone: 'Invalid/Test-Timezone' })
@@ -1636,6 +1839,17 @@ test('failed scheduling jobs roll back changes, retain failure history, and can 
       },
     );
     expect(response.status()).toBe(500);
+    expect(await response.json()).toEqual({
+      status: 'failed',
+      failedNetworkIds: [TEST_NETWORK_ID],
+      skippedNetworkIds: [],
+    });
+    expect(
+      await db
+        .select()
+        .from(marketRuns)
+        .where(eq(marketRuns.scheduleId, laterSchedule!.id)),
+    ).toHaveLength(4);
     const history = await admin.rpc.admin.jobs.query({ includeEmpty: true });
     expect(history[0]!.status).toBe('failed');
     expect(history[0]!.runsCreated).toBe(0);
@@ -1644,9 +1858,13 @@ test('failed scheduling jobs roll back changes, retain failure history, and can 
       (await admin.rpc.admin.jobs.query()).some(
         (job) => job.id === history[0]!.id,
       ),
-    ).toBe(false);
+    ).toBe(true);
     expect(history[0]!.error).toContain('generation failed');
   } finally {
+    await db
+      .update(networks)
+      .set({ deletedAt: new Date() })
+      .where(eq(networks.id, later!.id));
     await db
       .update(markets)
       .set({ timezone: 'America/Los_Angeles' })
@@ -1691,7 +1909,7 @@ test('structured addresses retain geocodes until edited and orders snapshot thei
     deliveryNotes: 'Updated instructions',
   });
   expect((await customer.rpc.me.query())!.customer!.latitude).toBe(34.448);
-  const order = await customer.rpc.orders.place.mutate({
+  const order = await place(customer.rpc, {
     runId: run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: stock.id, quantity: 1 }],
@@ -1906,6 +2124,8 @@ test('production invitations verify email and sign in while legacy verification 
   try {
     const auth = createAuth(db, {
       production: true,
+      networkId: TEST_NETWORK_ID,
+      surface: 'business',
       secret: randomBytes(32).toString('hex'),
       baseURL: origin,
       webOrigin: origin,
@@ -1946,6 +2166,13 @@ test('production invitations verify email and sign in while legacy verification 
     expect(signupSession?.user.emailVerified).toBe(true);
     expect((await call('sign-in/email', { email, password })).status).toBe(200);
 
+    const duplicate = await call('sign-up/email', {
+      email,
+      password,
+      name: 'Existing account',
+    });
+    expect(duplicate.status).toBe(200);
+    expect(duplicate.headers.getSetCookie()).toHaveLength(0);
     // Accounts created before invitations verified email can still verify it.
     await db
       .update(user)
@@ -2020,12 +2247,12 @@ test('order claims are atomic, different drivers shop the same date independentl
   const customer = await actor(),
     a = await actor('driver'),
     b = await actor('driver');
-  const first = await customer.rpc.orders.place.mutate({
+  const first = await place(customer.rpc, {
     runId: run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: stock.id, quantity: 2 }],
   });
-  const second = await customer.rpc.orders.place.mutate({
+  const second = await place(customer.rpc, {
     runId: run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: stock.id, quantity: 3 }],
@@ -2076,7 +2303,7 @@ test('order claims are atomic, different drivers shop the same date independentl
     ),
   ).toBe(false);
   await rejectCode(
-    customer.rpc.orders.place.mutate({
+    place(customer.rpc, {
       runId: run.id,
       requestId: randomUUID(),
       items: [{ inventoryId: stock.id, quantity: 1 }],
@@ -2201,7 +2428,7 @@ test('fresh migrations create no network or implicit business ownership and rema
           'SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations',
         )
       ).rows[0]!.count,
-    ).toBe(9);
+    ).toBe(10);
     const { createServer } = await import('../../packages/core/src/server.js');
     const { bootstrapGlobalAdmin } =
       await import('../../packages/core/src/bootstrap.js');
@@ -2214,6 +2441,8 @@ test('fresh migrations create no network or implicit business ownership and rema
     const platform = await createServer(
       fresh.db,
       {
+        storefrontEncryptionSecret:
+          'only-for-tests-independent-platform-key-0123456789',
         adminSecret: 'empty-admin-test-secret-at-least-32-characters',
         secret: 'empty-business-test-secret-at-least-32-characters',
         adminOrigin,
@@ -2393,18 +2622,18 @@ test('batch claim validates selections, returns individual outcomes, and retries
     [];
   for (let i = 0; i < 5; i++)
     placed.push(
-      await customer.rpc.orders.place.mutate({
+      await place(customer.rpc, {
         runId: run.id,
         requestId: randomUUID(),
         items: [{ inventoryId: stock.id, quantity: 1 }],
       }),
     );
-  const foreignOrder = await customer.rpc.orders.place.mutate({
+  const foreignOrder = await place(customer.rpc, {
     runId: foreign.run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: foreign.stock.id, quantity: 1 }],
   });
-  const own = await driver.rpc.orders.place.mutate({
+  const own = await place(driver.rpc, {
     runId: run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: stock.id, quantity: 1 }],
@@ -2575,7 +2804,7 @@ test('overlapping batch claims avoid double assignment and shared market locks p
     [];
   for (let i = 0; i < 4; i++)
     placed.push(
-      await customer.rpc.orders.place.mutate({
+      await place(customer.rpc, {
         runId: run.id,
         requestId: randomUUID(),
         items: [{ inventoryId: stock.id, quantity: 1 }],
@@ -2605,10 +2834,21 @@ test('overlapping batch claims avoid double assignment and shared market locks p
     const row = (await customer.rpc.orders.mine.query()).find(
       (order) => order.id === placedOrder.id,
     )!;
-    expect([a.id, b.id]).toContain(row.driverId);
-    expect(
-      row.events.filter((event) => event.status === 'claimed'),
-    ).toHaveLength(1);
+    expect(row.status).toBe('claimed');
+    expect(row).not.toHaveProperty('events');
+    expect(row).not.toHaveProperty('driverId');
+    const [assigned] = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, row.id));
+    expect([a.id, b.id]).toContain(assigned!.driverId);
+    const events = await db
+      .select()
+      .from(orderEvents)
+      .where(
+        and(eq(orderEvents.orderId, row.id), eq(orderEvents.status, 'claimed')),
+      );
+    expect(events).toHaveLength(1);
   }
   const held = await pool.connect();
   let claim: ReturnType<typeof a.rpc.driver.claimBatch.mutate> | undefined;
@@ -2668,18 +2908,18 @@ test('grouped driver API counts and paginates market dates and their orders inde
     [];
   for (let i = 0; i < 3; i++)
     placed.push(
-      await customer.rpc.orders.place.mutate({
+      await place(customer.rpc, {
         runId: first.run.id,
         requestId: randomUUID(),
         items: [{ inventoryId: first.stock.id, quantity: 1 }],
       }),
     );
-  await customer.rpc.orders.place.mutate({
+  await place(customer.rpc, {
     runId: later.id,
     requestId: randomUUID(),
     items: [{ inventoryId: laterStock.id, quantity: 2 }],
   });
-  await customer.rpc.orders.place.mutate({
+  await place(customer.rpc, {
     runId: second.run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: second.stock.id, quantity: 1 }],
@@ -2786,7 +3026,7 @@ test('combined shopping shows every assigned order across pages, allocates exact
     [];
   for (let i = 0; i < 27; i++)
     placed.push(
-      await customer.rpc.orders.place.mutate({
+      await place(customer.rpc, {
         runId: run.id,
         requestId: randomUUID(),
         items: [{ inventoryId: stock.id, quantity: 1 }],
@@ -2797,7 +3037,7 @@ test('combined shopping shows every assigned order across pages, allocates exact
     orderIds: placed.slice(0, 26).map((order) => order.id),
   });
   await rival.rpc.driver.claim.mutate({ id: placed[26]!.id });
-  const elsewhere = await customer.rpc.orders.place.mutate({
+  const elsewhere = await place(customer.rpc, {
     runId: other.run.id,
     requestId: randomUUID(),
     items: [{ inventoryId: other.stock.id, quantity: 1 }],
@@ -2906,7 +3146,7 @@ test('driver workspace resumes active trips and packs and completes deliveries a
     const placed = [];
     for (let index = 0; index < 2; index++)
       placed.push(
-        await customer.rpc.orders.place.mutate({
+        await place(customer.rpc, {
           runId: run.id,
           requestId: randomUUID(),
           items: [{ inventoryId: stock.id, quantity: 1 }],
@@ -3082,7 +3322,7 @@ test('combined purchases validate ownership, current allocations and saved versi
     quantity: 10,
     priceCents: 400,
   });
-  const a = await customer.rpc.orders.place.mutate({
+  const a = await place(customer.rpc, {
       runId: run.id,
       requestId: randomUUID(),
       items: [
@@ -3090,7 +3330,7 @@ test('combined purchases validate ownership, current allocations and saved versi
         { inventoryId: extra.id, quantity: 1 },
       ],
     }),
-    b = await customer.rpc.orders.place.mutate({
+    b = await place(customer.rpc, {
       runId: run.id,
       requestId: randomUUID(),
       items: [{ inventoryId: stock.id, quantity: 2 }],
@@ -3374,12 +3614,12 @@ test('jobs count changed entities and filter empty history before the limit', as
       postalCode: '93023',
       deliveryNotes: '',
     });
-    const activeOrder = await rpc.orders.place.mutate({
+    const activeOrder = await place(rpc, {
       runId: run.id,
       requestId: randomUUID(),
       items: [{ inventoryId: stock.id, quantity: 1 }],
     });
-    const cancelledOrder = await rpc.orders.place.mutate({
+    const cancelledOrder = await place(rpc, {
       runId: run.id,
       requestId: randomUUID(),
       items: [{ inventoryId: stock.id, quantity: 1 }],

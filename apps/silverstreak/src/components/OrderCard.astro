@@ -18,7 +18,21 @@ const { order, timezone, showCustomer = false } = Astro.props;
     {money(order.actualTotalCents ?? order.estimatedTotalCents)}
   </summary>
   <p>
-    {dateLabel(order.run.startsAt, timezone)}
+    Delivery window:{' '}
+    {new Intl.DateTimeFormat('en-US', {
+      dateStyle: 'full',
+      timeStyle: 'short',
+      timeZone: timezone,
+    }).formatRange(
+      new Date(order.run.deliveryStartAt),
+      new Date(order.run.deliveryEndAt),
+    )}
+    {order.actualTotalCents === null && order.status !== 'cancelled' && (
+      <>
+        <br />
+        Order cutoff: {dateLabel(order.run.cutoffAt, timezone)}
+      </>
+    )}
     <br />
     Delivery to {order.address}
     {showCustomer && (
@@ -32,7 +46,16 @@ const { order, timezone, showCustomer = false } = Astro.props;
   <ul>
     {order.items.map((item) => (
       <li>
-        {item.quantity} × {item.name} · {item.farmName}
+        {item.fulfilledQuantity ?? item.quantity} × {item.name} ·{' '}
+        {item.farmName}
+        {item.fulfilledQuantity !== null &&
+          item.fulfilledQuantity < item.quantity && (
+            <span>
+              {' '}
+              ({item.quantity} ordered, {item.quantity - item.fulfilledQuantity}{' '}
+              unavailable)
+            </span>
+          )}
       </li>
     ))}
   </ul>

@@ -5,6 +5,11 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { Database } from '@market/db';
 import type { Auth } from './auth.js';
 import { CLIENT_IP_HEADER, requestClientIp } from './client-ip.js';
+import {
+  verifiedVisitor,
+  visitorHeader,
+  isStorefrontProof,
+} from './proxy-identity.js';
 import { createRequestBudget } from './rate-limit.js';
 import { cachedRead } from './read-cache.js';
 
@@ -21,7 +26,13 @@ export function logRequestPath(url = '') {
   }
 }
 
-export function createHttpServer(db: Database) {
+export function createHttpServer(
+  db: Database,
+  resolveKeys?: (id: string) => Promise<readonly string[]>,
+) {
+  // Limit signed traffic by ingress before a credential lookup. A storefront
+  // carries many visitors, so its ceiling is higher than an individual budget.
+  const ingressBudget = createRequestBudget(3000);
   const budget = createRequestBudget();
   const enforceBudget = process.env.NODE_ENV !== 'test';
   const ready = cachedRead(async () => {
@@ -93,9 +104,12 @@ export function createHttpServer(db: Database) {
       request.url.startsWith('/admin/')
     )
       reply.header('Cache-Control', 'no-store');
-    const ip = requestClientIp(request);
-    request.headers[CLIENT_IP_HEADER] = ip;
     const path = request.url.split('?')[0]!;
+    const proof = request.headers[visitorHeader];
+    const tenant = request.headers['x-network-id'];
+    delete request.headers[visitorHeader];
+    const directIp = requestClientIp(request);
+    request.headers[CLIENT_IP_HEADER] = directIp;
     if (path === '/health') return;
     const rpc = /^\/(?:admin\/)?trpc\/(.+)$/.exec(path);
     let procedures: string[] = [];
@@ -117,6 +131,43 @@ export function createHttpServer(db: Database) {
       procedures.includes('invitation')
         ? 5
         : 1);
+    let ip = directIp;
+    if (
+      resolveKeys &&
+      typeof tenant === 'string' &&
+      typeof proof === 'string' &&
+      isStorefrontProof(tenant, path, proof)
+    ) {
+      const wait = enforceBudget ? ingressBudget(directIp, cost) : 0;
+      if (wait)
+        return reply
+          .header('Cache-Control', 'no-store')
+          .header('Retry-After', wait)
+          .code(429)
+          .send({ error: 'Too many requests. Please try again shortly.' });
+      try {
+        for (const key of await resolveKeys(tenant)) {
+          const visitor = verifiedVisitor(
+            key,
+            tenant,
+            request.method,
+            path,
+            proof,
+          );
+          if (visitor) {
+            ip = requestClientIp({ ip: visitor, headers: {} });
+            break;
+          }
+        }
+      } catch {
+        // A bad key or failed lookup must never make a submitted IP trusted.
+        request.log.error(
+          { networkId: tenant },
+          'Unable to verify storefront credential',
+        );
+      }
+    }
+    request.headers[CLIENT_IP_HEADER] = ip;
     const retryAfter = enforceBudget ? budget(ip, cost) : 0;
     if (retryAfter)
       return reply

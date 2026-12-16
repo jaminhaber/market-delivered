@@ -77,7 +77,8 @@ export function registerPublicInventory(
             if (error instanceof TRPCError && error.code === 'NOT_FOUND') {
               // Bound repeated probes without caching transient DB failures.
               current.expiresAt = Date.now() + 5_000;
-            } else if (cache.get(networkId) === current) cache.delete(networkId);
+            } else if (cache.get(networkId) === current)
+              cache.delete(networkId);
             throw error;
           });
       }

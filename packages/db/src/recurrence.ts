@@ -1,5 +1,5 @@
 import { networkWhere, networkValues } from './network-scope.js';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, or, sql } from 'drizzle-orm';
 import type { Database } from './index.js';
 import {
   inventory,
@@ -64,7 +64,13 @@ export async function ensureUpcomingRuns(
               marketRuns,
               and(
                 eq(marketRuns.marketId, market.id),
-                eq(marketRuns.startsAt, startsAt),
+                or(
+                  eq(marketRuns.startsAt, startsAt),
+                  and(
+                    eq(marketRuns.scheduleId, schedule.id),
+                    sql`(${marketRuns.startsAt} AT TIME ZONE ${market.timezone})::date = (${startsAt.toISOString()}::timestamptz AT TIME ZONE ${market.timezone})::date`,
+                  ),
+                ),
               ),
             ),
           );

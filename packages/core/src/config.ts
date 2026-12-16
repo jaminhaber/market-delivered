@@ -29,6 +29,7 @@ export function parseEnvironment(source: NodeJS.ProcessEnv) {
       ADMIN_ORIGIN: originInput.default('http://localhost:5173'),
       BETTER_AUTH_SECRET: z.string().min(32),
       ADMIN_AUTH_SECRET: z.string().min(32),
+      STOREFRONT_ENCRYPTION_SECRET: z.string().min(32),
       RESEND_API_KEY: z.string().trim().optional(),
       GOOGLE_MAPS_API_KEY: z.string().trim().optional(),
       CLOUDFLARE_ACCOUNT_ID: z.string().trim().min(1).optional(),
@@ -72,6 +73,19 @@ export function parseEnvironment(source: NodeJS.ProcessEnv) {
           path: ['ADMIN_ORIGIN'],
           message: 'Set an explicit public HTTPS administrator origin',
         });
+      if (
+        values.STOREFRONT_ENCRYPTION_SECRET &&
+        [
+          values.BETTER_AUTH_SECRET,
+          values.ADMIN_AUTH_SECRET,
+          values.CRON_SECRET,
+          source.STOREFRONT_PROXY_SECRET,
+        ].includes(values.STOREFRONT_ENCRYPTION_SECRET)
+      )
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Use a separate platform key for storefront encryption',
+        });
       if (source.NODE_ENV !== 'production') return;
       if (!values.RESEND_API_KEY || !values.EMAIL_FROM)
         ctx.addIssue({
@@ -82,6 +96,7 @@ export function parseEnvironment(source: NodeJS.ProcessEnv) {
         'BETTER_AUTH_SECRET',
         'ADMIN_AUTH_SECRET',
         'CRON_SECRET',
+        'STOREFRONT_ENCRYPTION_SECRET',
       ] as const)
         if (values[name]?.startsWith('replace-with-'))
           ctx.addIssue({

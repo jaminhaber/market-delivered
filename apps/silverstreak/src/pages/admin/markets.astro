@@ -50,7 +50,11 @@ try {
           skipThanksgiving: form.has('skipThanksgiving'),
           active: form.has('active'),
         });
-        await api.admin.runSchedulingJob.mutate();
+        const scheduled = await api.admin.runSchedulingJob.mutate();
+        if (scheduled.status === 'skipped')
+          throw new Error(
+            'Hours saved. Scheduling was busy. Run scheduling again from Jobs.',
+          );
       }
       const next = new URL(Astro.url);
       next.searchParams.set('saved', '1');
@@ -106,7 +110,9 @@ try {
       <summary>Add or update weekly hours</summary>
       <p>
         Times use the selected market’s time zone. Saving an existing market and
-        weekday updates its schedule. Existing dates and orders are preserved.
+        weekday changes future open dates without orders. Check the dates below
+        before saving. Dates with orders keep their times and fees. Cancelled
+        dates stay cancelled.
       </p>
       <form
         method="post"
@@ -184,6 +190,34 @@ try {
           <input type="checkbox" name="skipThanksgiving" />
           Skip Thanksgiving
         </label>
+        {schedules.map(
+          ({ market, schedule, dates }) =>
+            dates.length > 0 && (
+              <div>
+                <strong>
+                  {market.name} · {days[schedule.weekday]}
+                </strong>
+                <ul>
+                  {dates.map((date) => (
+                    <li>
+                      {new Date(date.startsAt).toLocaleDateString('en-US', {
+                        timeZone: market.timezone,
+                        dateStyle: 'medium',
+                      })}
+                      {' · '}
+                      {date.hasOrders
+                        ? 'Has orders, keeps existing hours'
+                        : 'Eligible for new hours'}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ),
+        )}
+        <p>
+          Hours apply to active schedules. A date keeps its hours if the new
+          cutoff has already passed.
+        </p>
         <Button>Save weekly hours</Button>
       </form>
     </details>

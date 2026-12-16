@@ -17,43 +17,49 @@ headers, including CORS and authentication challenges in the response.
 ## Connect an assistant
 
 In Silverstreak, choose **Admin → MCP setup**, select an assistant/interface, and
-use the displayed Silverstreak connection address. Sign in to Market Delivered
+use the displayed Silverstreak connection address. Sign in to Silverstreak
 and approve the consent screen identifying Silverstreak. The connection requires
 current Silverstreak administrator or global administrator permission. Consent
 is limited to Silverstreak; gaining other roles does not broaden this grant.
 
-For an account-wide connection, use the admin dashboard's **Assistant connection**
+For an account-wide connection, use the admin dashboard's **Assistant setup**
 or `ADMIN_ORIGIN/oauth/connect`. That flow retains the existing account-wide
 consent and current-permissions behavior. No manual API tokens are issued.
 
 Network-bound tools default to their fixed network. An explicit `networkId` is
 accepted only when it matches that network. They cannot advertise or call
-`create_network`, edit network slugs, or act on another network. Account-wide
+`create_network`, change slugs, registered origins or email routing, or act
+on another network. Account-wide
 tools still require explicit network IDs. Every invocation checks current roles.
 Call `who_am_i` and `list_networks` to inspect the connection's effective access.
 
+`create_network` provisions an encrypted storefront secret. MCP never returns
+the value. A global administrator retrieves it once from [Storefront
+credentials](configuration.md#storefront-credentials) in the dashboard.
+
 ## OAuth and discovery
 
-Login and consent pages are hosted on the admin origin. Each network has a
-separate issuer path and session cookie; network grants persist the network UUID
+Login and consent use the origin of the selected connection. Each network has a
+separate issuer path and session cookie. Network grants persist the network UUID
 in the provider's consent/code/token `referenceId`, which survives refresh.
 Access validation checks that reference, the resource audience, and matching
 consent. Binding to the UUID also prevents cross-network token use if two networks
 are accidentally configured with the same frontend origin.
 
-|                        | Admin                                                            | Network connection                                                             |
-| ---------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Issuer                 | `ADMIN_ORIGIN/oauth/auth`                                        | `ADMIN_ORIGIN/networks/<id>/oauth/auth`                                        |
-| Authorization metadata | `ADMIN_ORIGIN/.well-known/oauth-authorization-server/oauth/auth` | `ADMIN_ORIGIN/.well-known/oauth-authorization-server/networks/<id>/oauth/auth` |
-| Resource metadata      | `ADMIN_ORIGIN/.well-known/oauth-protected-resource/mcp`          | `<frontendOrigin>/.well-known/oauth-protected-resource/api/mcp`                |
-| Browser pages          | `ADMIN_ORIGIN/oauth/{login,authorize,connect}`                   | `ADMIN_ORIGIN/oauth/networks/<id>/{login,authorize,connect}`                   |
-| Session cookie prefix  | `md-oauth`                                                       | `md-oauth-<id>`                                                                |
+|                        | Admin                                                            | Network connection                                                                 |
+| ---------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Issuer                 | `ADMIN_ORIGIN/oauth/auth`                                        | `<frontendOrigin>/networks/<id>/oauth/auth`                                        |
+| Authorization metadata | `ADMIN_ORIGIN/.well-known/oauth-authorization-server/oauth/auth` | `<frontendOrigin>/.well-known/oauth-authorization-server/networks/<id>/oauth/auth` |
+| Resource metadata      | `ADMIN_ORIGIN/.well-known/oauth-protected-resource/mcp`          | `<frontendOrigin>/.well-known/oauth-protected-resource/api/mcp`                    |
+| Browser pages          | `ADMIN_ORIGIN/oauth/{login,authorize,connect}`                   | `<frontendOrigin>/oauth/networks/<id>/{login,authorize,connect}`                   |
+| Session cookie prefix  | `md-oauth`                                                       | `md-oauth-<id>`                                                                    |
 
 The admin proxy forwards its existing admin/MCP/OAuth routes plus the network
 issuer and authorization-metadata routes. It does not expose network MCP routes.
-Silverstreak proxies its resource metadata and MCP endpoint; it does not proxy
-OAuth cookies or admin APIs. The backend resolves each network's registered
-frontend origin from the database. No new frontend secret is required.
+Silverstreak proxies resource metadata, MCP and its own OAuth routes, including
+host-only OAuth cookies. It checks the fixed network UUID and signs the visitor
+address using the server-only [proxy secret](configuration.md). The backend
+resolves each network's registered frontend origin from the database.
 
 Better Auth owns S256 PKCE, client registration, token hashing, opaque-token
 validation, refresh rotation, and revocation. CIMD uses the bounded, DNS-pinned

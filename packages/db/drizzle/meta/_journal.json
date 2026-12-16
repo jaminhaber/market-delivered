@@ -64,6 +64,13 @@
       "when": 1793389195488,
       "tag": "0008_image_assets",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797441321398,
+      "tag": "0009_storefront_credentials",
+      "breakpoints": true
     }
   ]
 }

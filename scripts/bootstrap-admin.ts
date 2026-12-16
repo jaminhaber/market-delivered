@@ -10,7 +10,7 @@ const { db, pool } = createDatabase(process.env.DATABASE_URL);
 try {
   await bootstrapGlobalAdmin(db, email, password);
   console.log(
-    `Global administrator created for ${email}. Sign in to Global administration for platform MCP access, or use npm run network:create to provision a business.`,
+    `Global administrator created for ${email}. Sign in to the admin dashboard to add a network or set up an assistant.`,
   );
 } finally {
   await pool.end();

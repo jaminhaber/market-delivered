@@ -1,4 +1,5 @@
 ---
+import { randomUUID } from 'node:crypto';
 import Button from '../components/Button.astro';
 import Site from '../layouts/Site.astro';
 import {
@@ -9,8 +10,20 @@ import {
 } from '../server/market';
 Astro.response.headers.set('Cache-Control', 'no-store');
 const params = Astro.url.searchParams;
-const invite = params.get('invite') || '';
+Astro.response.headers.set('Referrer-Policy', 'no-referrer');
 const token = params.get('token') || '';
+const recovery = params.get('resume') || '';
+const pendingCookie = /^[a-f0-9-]{36}$/.test(recovery)
+  ? 'pending-invitation-' + recovery
+  : '';
+const pending =
+  token && pendingCookie ? Astro.cookies.get(pendingCookie)?.value : undefined;
+const invite = params.get('invite') || pending || '';
+const inviteLink = (mode: string) =>
+  '/account?mode=' +
+  mode +
+  (invite ? '&invite=' + encodeURIComponent(invite) : '');
+const setupUrl = '/account#driver-profile-heading';
 const mode = token
   ? 'reset'
   : params.get('mode') === 'forgot'
@@ -22,13 +35,14 @@ let error = params.has('error')
   ? 'This email link is invalid or expired. Request a new link.'
   : '';
 let notice = '';
-let invitation: { email: string } | null = null;
+let invitation: { email: string; role: string } | null = null;
 let me: Awaited<ReturnType<ReturnType<typeof marketApi>['me']['query']>> = null;
 let api: ReturnType<typeof marketApi> | undefined;
 try {
   api = marketApi(Astro);
   me = await api.me.query();
-  if (invite && !me) invitation = await api.invitation.query({ token: invite });
+  if (invite && !me && !token)
+    invitation = await api.invitation.query({ token: invite });
   if (Astro.request.method === 'POST') {
     const form = await Astro.request.formData();
     const field = (name: string) => String(form.get(name) || '');
@@ -38,7 +52,10 @@ try {
         phone: field('phone'),
         vehicle: field('vehicle'),
       });
-      return Astro.redirect('/account?saved=1', 303);
+      return Astro.redirect(
+        '/account?saved=driver#driver-profile-heading',
+        303,
+      );
     }
     if (intent === 'profile') {
       await api.profile.save.mutate({
@@ -54,8 +71,8 @@ try {
       return Astro.redirect('/account?saved=1', 303);
     }
     if (intent === 'accept') {
-      await api.acceptInvitation.mutate({ token: invite });
-      return Astro.redirect('/order', 303);
+      const accepted = await api.acceptInvitation.mutate({ token: invite });
+      return Astro.redirect(accepted.setupRequired ? setupUrl : '/order', 303);
     }
     const path =
       intent === 'signout'
@@ -67,11 +84,23 @@ try {
             : intent === 'signup'
               ? 'sign-up/email'
               : 'sign-in/email';
+    const callback = new URL('/account', Astro.url);
+    if (intent === 'forgot' && invite && invitation) {
+      const resume = randomUUID();
+      callback.searchParams.set('resume', resume);
+      Astro.cookies.set('pending-invitation-' + resume, invite, {
+        path: '/account',
+        secure: Astro.url.protocol === 'https:',
+        sameSite: 'lax',
+        httpOnly: true,
+        maxAge: 3600,
+      });
+    }
     const body =
       intent === 'signout'
         ? {}
         : intent === 'forgot'
-          ? { email: field('email'), redirectTo: Astro.url.origin + '/account' }
+          ? { email: field('email'), redirectTo: callback.href }
           : intent === 'reset'
             ? { newPassword: field('password'), token }
             : {
@@ -86,6 +115,14 @@ try {
               };
     const response = await authRequest(Astro, path, body, invite);
     const result = await response.json();
+    if (
+      intent === 'signup' &&
+      invite &&
+      ((response.ok && !response.headers.getSetCookie().length) ||
+        result.code === 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL' ||
+        result.code === 'USER_ALREADY_EXISTS')
+    )
+      return Astro.redirect(inviteLink('signin') + '&continue=1', 303);
     if (!response.ok || result.error)
       throw new Error(
         result.message ||
@@ -94,15 +131,21 @@ try {
       );
     if (intent === 'forgot')
       notice = 'If that account exists, a password reset link has been sent.';
-    else
-      return redirectAfterAuth(
-        response,
+    else {
+      if (intent === 'reset' && pendingCookie)
+        Astro.cookies.delete(pendingCookie, { path: '/account' });
+      const destination =
         intent === 'signout'
           ? '/'
-          : invite && intent === 'signin'
+          : invite && (intent === 'signin' || intent === 'reset')
             ? '/account?invite=' + encodeURIComponent(invite)
-            : '/order',
-      );
+            : intent === 'signup' && invitation?.role === 'driver'
+              ? setupUrl
+              : intent === 'reset' && recovery
+                ? '/account?resumeMissing=1'
+                : '/order';
+      return redirectAfterAuth(response, destination);
+    }
   }
 } catch (problem) {
   error = messageFor(problem);
@@ -131,7 +174,18 @@ const profile = me?.customer;
         {notice}
       </p>
     )}
-    {params.has('saved') && (
+    {params.has('continue') && (
+      <p class="shop-notice" role="status">
+        Sign in with your existing account to finish accepting your invitation.
+      </p>
+    )}
+    {params.has('resumeMissing') && (
+      <p role="status">
+        Your password was reset. Reopen the invitation in your email to finish
+        joining.
+      </p>
+    )}
+    {params.get('saved') === '1' && (
       <p class="shop-notice" role="status">
         Your delivery details have been saved.
       </p>
@@ -221,6 +275,15 @@ const profile = me?.customer;
           <section aria-labelledby="driver-profile-heading">
             <h2 id="driver-profile-heading">Your driver profile</h2>
             <p>Status: {me.driver.status}</p>
+            {params.get('saved') === 'driver' && (
+              <p class="shop-notice" role="status">
+                Your driver profile has been saved.
+              </p>
+            )}
+            {me.driver.message && (
+              <p class="shop-notice">{me.driver.message}</p>
+            )}
+            {me.driver.ready && <a href="/driver">Open driver dashboard</a>}
             <form method="post" class="shop-form" aria-label="Driver profile">
               <input type="hidden" name="intent" value="driver-profile" />
               <label>
@@ -256,8 +319,9 @@ const profile = me?.customer;
       <>
         {mode === 'signup' && (
           <p>
-            Join Silverstreak with your invitation, or sign in if you already
-            have an account.
+            Already have an account?{' '}
+            <a href={inviteLink('signin')}>Sign in to add access</a>. Otherwise,
+            create a Silverstreak account below.
           </p>
         )}
         <form method="post" class="shop-form">
@@ -316,7 +380,7 @@ const profile = me?.customer;
           >
             Sign in
           </a>
-          <a href="/account?mode=forgot">Forgot password?</a>
+          <a href={inviteLink('forgot')}>Forgot password?</a>
         </div>
       </>
     )}

@@ -1,5 +1,5 @@
 import type { APIContext } from 'astro';
-import { marketConfig } from './market';
+import { marketConfig, visitorHeaders } from './market';
 
 // Storefront calls use this proxy. The separate MCP proxy binds assistant
 // requests to this app's network and forwards Bearer credentials only.
@@ -50,7 +50,8 @@ const json = (message: string, status: number) =>
     { status, headers: { 'Cache-Control': 'no-store' } },
   );
 
-export async function proxyMarketRequest({ request, url }: APIContext) {
+export async function proxyMarketRequest(context: APIContext) {
+  const { request, url } = context;
   const isAuth = url.pathname.startsWith('/api/auth/');
   const procedures = url.pathname.slice('/trpc/'.length).split(',');
   if (!isAuth && !procedures.every((name) => storefrontProcedures.has(name)))
@@ -82,7 +83,10 @@ export async function proxyMarketRequest({ request, url }: APIContext) {
 
   // Construct a new header set instead of forwarding host, forwarding headers,
   // or a caller-supplied network selector.
-  const headers = new Headers({ 'x-network-id': networkId });
+  const headers = new Headers({
+    'x-network-id': networkId,
+    ...visitorHeaders(context, networkId, request.method, url.pathname),
+  });
   for (const name of [
     'accept',
     'content-type',
@@ -109,6 +113,8 @@ export async function proxyMarketRequest({ request, url }: APIContext) {
     // so the browser stores them on Silverstreak's domain through this proxy.
     for (const cookie of response.headers.getSetCookie())
       outgoing.append('set-cookie', cookie);
+    const retry = response.headers.get('retry-after');
+    if (retry) outgoing.set('retry-after', retry);
     const location = response.headers.get('location');
     if (location) {
       const destination = new URL(location, upstream);

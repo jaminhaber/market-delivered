@@ -17,12 +17,50 @@ without a provider prints account links to local API logs. `CRON_SECRET` protect
 scheduled endpoints. `GOOGLE_MAPS_API_KEY` enables address lookup; manual address
 entry and the rest of the API do not require it.
 
-Direct Vercel requests use its ingress-provided address; other direct deployments
-use the socket address and ignore caller-supplied forwarding headers.
-Storefront proxies do not forward visitor IP addresses, so proxied requests share
-the frontend server's address for request and authentication limits.
+## Storefront credentials
 
-Before DB-backed hooks, each API process allows 300 request units per client per
+| Location             | Variable                       | Source                                                                                                                  |
+| -------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| Market Delivered API | `STOREFRONT_ENCRYPTION_SECRET` | Generate once per environment with `openssl rand -hex 32`. Keep stable and separate from session, cron and tenant keys. |
+| Silverstreak server  | `SILVERSTREAK_NETWORK_ID`      | In **Networks**, use Silverstreak’s **Actions → Copy network ID**                                                       |
+| Silverstreak server  | `STOREFRONT_PROXY_SECRET`      | One-time secret from Silverstreak’s **Actions** menu                                                                    |
+
+Keep these secrets out of browser bundles. The admin frontend requires neither
+secret in its environment. Keep a secure backup of the platform key. Changing
+it without migrating the encrypted rows makes existing secrets unreadable.
+
+1. Sign in to the Market Delivered dashboard as a global administrator. Find
+   the storefront domain in **Networks** and open that row’s **Actions** menu (…).
+   Use **Edit network** to check the network ID and URL.
+2. Select **Reveal once** for a newly created network. The admin API, MCP and
+   trusted creation CLI provision a random secret without printing it. For a
+   pre-existing network without a key or a revoked key, select **Generate secret**.
+3. Confirm, copy the secret into the matching storefront server environment
+   and redeploy that storefront. Closing or refreshing the page loses the
+   one-time display. If you lose the value, use **Rotate secret**.
+4. During rotation the new key and its immediate predecessor both work for
+   15 minutes. Deploy the new value during this window. For suspected exposure
+   use **Revoke secret** first to stop trusting both keys, then generate a replacement.
+   The API caches encrypted rows for up to five seconds. Revoke affects visitor
+   address verification only. It does not disable the storefront or sign users out.
+
+The API keeps AES-256-GCM ciphertext in `storefront_credentials`, authenticated
+against the network UUID. Only global admins can manage these credentials.
+The change endpoint returns plaintext once, with caching disabled. Network
+settings, MCP and audit records never receive the value. The audit log records
+the actor, network and action.
+
+## Visitor request limits
+
+Silverstreak signs the visitor address, network ID, method, path and timestamp.
+The API accepts fresh signatures for up to one minute on the corresponding
+storefront routes. Missing or invalid proofs use the direct client address,
+so visitors can share a proxy's request budget during a configuration gap.
+Direct Vercel requests use its ingress-provided address. Other deployments use
+the socket address. A separate pre-lookup budget for signed traffic allows
+3,000 units per ingress address and 6,000 total per minute per API process.
+
+Before authentication, each API process allows 300 request units per client per
 minute and 6,000 units total. Inventory, readiness, and invitation requests cost
 five units; RPC batches count every operation and allow at most ten. Limits return
 `429` with `Retry-After`. `/health` is exempt. Process-local limits supplement
@@ -46,12 +84,21 @@ Use separate staging values for previews.
 
 ## Email, support, and location
 
-Admin `networks.update` and MCP `update_network` accept explicit network IDs.
-Settings include business name, support contacts, US location/timezone defaults,
-Places search bias, and email sender/reply-to/key overrides. Keys are write-only,
-encrypted at rest, and never returned. Senders must be verified with the email
-provider. Invitation links use the registered frontend's `/account` route and
-never include a network selector.
+Set **Sender email** (`emailFrom`) when creating a network or under
+**Networks → Actions → Edit network**. Verify the address in the platform
+Resend account and any separate invitation account. Clearing the sender stops
+invitations and account email.
+
+Replies go to the sender unless the network has an explicit `emailReplyTo`
+override. To remove an override, a global administrator can set it to `null`
+through `networks.update` or account-wide MCP `update_network`. The stored
+`supportEmail` has no effect on replies or Silverstreak's website.
+Silverstreak maintains its public address in [the Contact page](../apps/silverstreak/src/pages/contact.astro).
+
+Account recovery and verification always use the platform provider. Only
+invitations use the optional encrypted network key. Invitations link to the
+registered storefront's `/account`. Use the admin API or account-wide MCP for
+the invitation provider key, US location and timezone defaults, and Places search bias.
 
 Presentation belongs to each bespoke frontend. Silverstreak does not load theme,
 logo, color, or network-branding settings from the API.
@@ -62,11 +109,10 @@ logo, color, or network-branding settings from the API.
 It also hosts account-wide assistant pages at `/oauth/login`, `/oauth/authorize`,
 and `/oauth/connect`, and proxies `/mcp`, `/oauth/auth/*`, and OAuth discovery.
 Vite forwards these API paths to `API_PORT` locally. On Vercel, set server-only
-`MARKET_API_ORIGIN` to the backend origin. No database or signing credentials
-belong in frontend deployments. Set the backend’s `ADMIN_ORIGIN` to this
-frontend’s exact HTTPS domain. It hosts the account-wide MCP and all OAuth pages
-and issuers. Silverstreak exposes its network-bound MCP at its own `/api/mcp`,
-using the existing `MARKET_API_ORIGIN` and `SILVERSTREAK_NETWORK_ID` settings.
+`MARKET_API_ORIGIN` to the backend origin. Keep database and session secrets
+on the backend. Set `ADMIN_ORIGIN` to the dashboard's exact HTTPS domain.
+Silverstreak hosts its own network-bound assistant at `/api/mcp` along with
+the corresponding login, consent, issuer and discovery routes.
 The network's registered `frontendOrigin` must match Silverstreak's public domain.
 
 ## Catalog images

@@ -34,8 +34,13 @@ No public administrator signup exists.
 npm run network:create -- silverstreak "Silverstreak" http://localhost:4321
 ```
 
-Copy the returned ID into `apps/silverstreak/.env` as `SILVERSTREAK_NETWORK_ID`.
-Restart development processes after changing configuration. The API origin is
+Local setup generates the API's `STOREFRONT_ENCRYPTION_SECRET` in the root
+`.env`. When upgrading, run `npm run setup:local` and remove any old root
+`STOREFRONT_PROXY_SECRET` so it cannot override the tenant configuration.
+In **Networks**, open Silverstreak’s **Actions** menu and choose **Reveal once**
+for a new network or **Generate secret** for an existing one without a key.
+In `apps/silverstreak/.env`, set `SILVERSTREAK_NETWORK_ID` to its UUID and
+`STOREFRONT_PROXY_SECRET` to the one-time value. Restart development processes. The API origin is
 `MARKET_API_ORIGIN=http://127.0.0.1:3001`. Neither variable is browser configuration.
 An existing network needs `npm run network:configure -- slug http://localhost:4321`.
 

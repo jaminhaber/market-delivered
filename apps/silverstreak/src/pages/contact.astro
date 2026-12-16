@@ -1,5 +1,6 @@
 ---
 import Site from '../layouts/Site.astro';
+const contactEmail = 'silverstreakproduce@gmail.com';
 ---
 
 <Site title="Contact — Silverstreak">
@@ -7,9 +8,7 @@ import Site from '../layouts/Site.astro';
     <div class="story-copy">
       <h1 id="contact-title">Contact us</h1>
       <p>
-        <a href="mailto:silverstreakproduce@gmail.com">
-          silverstreakproduce@gmail.com
-        </a>
+        <a href={'mailto:' + contactEmail}>{contactEmail}</a>
       </p>
     </div>
   </section>

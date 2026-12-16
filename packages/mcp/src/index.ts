@@ -114,7 +114,9 @@ export function registerMcp(
               `Bearer resource_metadata="${new URL(oauth.resourceMetadataPath, new URL(oauth.resource).origin).href}", scope="${MCP_SCOPE} offline_access"`,
             )
             .code(401)
-            .send({ error: 'Connect your assistant to Market Delivered.' });
+            .send({
+              error: `Connect your assistant to ${oauth.network?.name ?? 'Market Delivered'}.`,
+            });
         if (request.method !== 'POST')
           return reply
             .header('Allow', 'POST')
@@ -151,7 +153,8 @@ export function registerMcp(
           admin: access.globalAdmin || access.networkAdmin,
         };
         const mcp = new McpServer({
-          name: 'market-delivered',
+          name: oauth.network?.slug ?? 'market-delivered',
+          title: oauth.network?.name ?? 'Market Delivered',
           version: '4.0.0',
         });
         async function networkContext(networkId: string) {
@@ -387,7 +390,7 @@ export function registerMcp(
             'create_network',
             {
               description:
-                'Create an independent delivery network. Requires current global administrator permission.',
+                'Create an independent delivery network. A global administrator can reveal the storefront secret once in the platform dashboard.',
               inputSchema: networkInput,
             },
             (input) =>
@@ -406,7 +409,7 @@ export function registerMcp(
                   actor,
                   null,
                   defaults.secret,
-                ).create(input);
+                ).create(input, defaults.storefrontEncryptionSecret);
               }),
           );
         networkTool(
@@ -431,7 +434,7 @@ export function registerMcp(
           'update_network',
           {
             description:
-              'Update network settings. Only global administrators can change its slug.',
+              'Update network settings. Only platform administrators can change the slug, frontend origin, sender, reply and support addresses or provider credentials.',
             inputSchema: z.object({ settings: networkSettingsInput }),
           },
           (input, { network, actor }) =>
@@ -1124,7 +1127,7 @@ export function registerMcp(
           'save_schedule',
           {
             description:
-              'Create or update a weekly schedule. The daily scheduling job generates upcoming dates. Changes apply to new dates; existing runs and orders are preserved.',
+              'Create or update a weekly schedule. The daily scheduling job generates upcoming dates. Active schedules also update future open dates without orders. Existing orders and cancellations keep their dates and times.',
             inputSchema: scheduleInput,
           },
           (input, { ops }) => call(() => ops.saveSchedule(input)),
@@ -1151,7 +1154,7 @@ export function registerMcp(
           'list_job_runs',
           {
             description:
-              'Read recent job results with entity changes. Set includeEmpty to include no-op, skipped, running, and failed attempts.',
+              'Read recent changes and failed jobs. Set includeEmpty to include legacy empty runs.',
             inputSchema: z.object({ includeEmpty: z.boolean().default(false) }),
           },
           (input, { db }) => call(() => recentJobRuns(db, input.includeEmpty)),

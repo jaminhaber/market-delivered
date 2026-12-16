@@ -1,3 +1,4 @@
+import { encrypt } from '@market/core/credential-encryption';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { sql } from 'drizzle-orm';
@@ -5,8 +6,12 @@ import { sql } from 'drizzle-orm';
 import {
   createDatabase,
   runMigrations,
+  storefrontCredentials,
   networks,
 } from '../packages/db/src/index.js';
+const master = 'only-for-tests-independent-platform-key-0123456789';
+const silverSecret = 'only-for-integration-tests-unique-proxy-secret';
+const silverId = '00000000-0000-4000-8000-000000000002';
 const databaseURL =
   process.env.E2E_DATABASE_URL ??
   'postgresql://market:market@localhost:5433/market_delivered_e2e';
@@ -34,6 +39,7 @@ try {
   await db.insert(networks).values({
     id: '00000000-0000-4000-8000-000000000001',
     name: 'Ojai',
+    emailFrom: 'ojai@example.test',
     slug: 'ojai',
     frontendOrigin: 'http://localhost:5180',
     location: {
@@ -50,8 +56,9 @@ try {
   });
   await db.insert(networks).values([
     {
-      id: '00000000-0000-4000-8000-000000000002',
+      id: silverId,
       name: 'Silverstreak',
+      emailFrom: 'silverstreak@example.test',
       slug: 'silverstreak',
       frontendOrigin: 'http://localhost:4322',
     },
@@ -62,6 +69,16 @@ try {
       frontendOrigin: 'http://localhost:4333',
     },
   ]);
+  await db.insert(storefrontCredentials).values({
+    networkId: silverId,
+    secretEncrypted: encrypt(
+      'storefront-proxy',
+      master,
+      silverId,
+      silverSecret,
+    ),
+    revealedAt: new Date(),
+  });
 } finally {
   await pool.end();
 }
@@ -74,6 +91,8 @@ const env = {
   ADMIN_ORIGIN: 'http://localhost:5190',
   ADMIN_AUTH_SECRET: 'e2e-admin-only-secret-not-for-production-123456789',
   BETTER_AUTH_SECRET: 'e2e-only-secret-never-use-in-production-123456789',
+  STOREFRONT_ENCRYPTION_SECRET: master,
+  STOREFRONT_PROXY_SECRET: silverSecret,
   RESEND_API_KEY: '',
   GOOGLE_MAPS_API_KEY: '',
   JOBS_WORKER_DISABLED: '1',

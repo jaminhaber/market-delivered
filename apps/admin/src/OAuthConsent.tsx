@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { AuthForm } from './Account';
-import { oauthClient, oauthBasePath, oauthPagePath } from './auth';
+import { networkId, oauthClient, oauthBasePath, oauthPagePath } from './auth';
 import { McpSetupInstructions } from './McpSetupInstructions';
 import { useQuery } from '@tanstack/react-query';
 import { ErrorState, Loading, Panel, useAction } from './ui';
@@ -153,7 +153,23 @@ export function OAuthConnections() {
   );
 }
 
-export function OAuthPage() {
+export function OAuthPage({ tenantName }: { tenantName?: string } = {}) {
+  const tenant = useQuery({
+    queryKey: ['oauth-brand', oauthBasePath],
+    enabled: !!networkId && !tenantName,
+    queryFn: async () => {
+      const response = await fetch(oauthBasePath + '/brand');
+      if (!response.ok) throw new Error('Unable to load the business name.');
+      return (await response.json()).name as string;
+    },
+  });
+  const brand = networkId ? tenantName || tenant.data : 'Market Delivered';
+  useEffect(() => {
+    document.title = brand
+      ? `Assistant connections · ${brand}`
+      : 'Assistant connections';
+  }, [brand]);
+
   const identity = useQuery({
     queryKey: ['oauth-identity', oauthBasePath],
     queryFn: async () => {
@@ -175,14 +191,16 @@ export function OAuthPage() {
   const [error, setError] = useState<unknown>(null);
   return (
     <main className="account-page">
-      <Panel title="Market Delivered">
+      <Panel title={brand || 'Assistant connections'}>
         {error != null && <ErrorState error={error} />}
-        {identity.isPending ? (
+        {tenant.isError ? (
+          <ErrorState error={tenant.error} />
+        ) : !brand || identity.isPending ? (
           <Loading />
         ) : identity.isError ? (
           <ErrorState error={identity.error} />
         ) : !identity.data || location.pathname === oauthPagePath('login') ? (
-          <AuthForm oauth />
+          <AuthForm oauth brand={brand} />
         ) : location.pathname === oauthPagePath('authorize') ? (
           <OAuthConsent networkName={identity.data.connection.network?.name} />
         ) : (

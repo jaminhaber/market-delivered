@@ -3,6 +3,8 @@ import QuantityStepper from '../components/QuantityStepper.astro';
 import GrocerySlip from '../components/GrocerySlip.astro';
 import Button from '../components/Button.astro';
 import ArrowUpRight from '../components/ArrowUpRight.astro';
+import { TRPCClientError } from '@trpc/client';
+import { checkoutReview } from '@market/api/checkout';
 import { randomUUID } from 'node:crypto';
 import Site from '../layouts/Site.astro';
 import { marketApi, messageFor, money, dateLabel } from '../server/market';
@@ -24,6 +26,7 @@ let error = '';
 let selectedId = Astro.url.searchParams.get('market') || '';
 let requestId: string = randomUUID();
 let reviewing = false;
+let priorTotal: number | null = null;
 const quantities = new Map<string, number>();
 try {
   const api = previewEnabled ? null : marketApi(Astro);
@@ -51,16 +54,45 @@ try {
           quantities.set(key.slice('quantity:'.length), Number(value));
       }
     }
+    const items = [...quantities]
+      .filter(([, quantity]) => quantity !== 0)
+      .map(([inventoryId, quantity]) => ({ inventoryId, quantity }));
+    if (form?.get('intent') === 'place') {
+      if (!api) throw new Error('Order placement is disabled in the preview.');
+      try {
+        // Recognize a saved order even when this date has closed or sold out.
+        const placed = await api.orders.place.mutate({
+          runId: selectedId,
+          requestId,
+          items,
+          review: String(form.get('review') || ''),
+        });
+        return Astro.redirect(
+          '/orders?placed=' + encodeURIComponent(placed.id),
+          303,
+        );
+      } catch (problem) {
+        error = messageFor(problem);
+        if (
+          problem instanceof TRPCClientError &&
+          problem.data?.code === 'PRECONDITION_FAILED'
+        ) {
+          priorTotal = Number(form.get('priorTotal'));
+          me = await api.me.query();
+        }
+      }
+    }
     runs = api ? await api.markets.runs.query() : mockCatalog!.runs;
     selectedId ||= runs[0]?.id || '';
     if (selectedId && runs.some((run) => run.id === selectedId))
       inventory = api
         ? await api.markets.inventory.query({ id: selectedId })
         : mockCatalog!.inventory.filter((item) => item.runId === selectedId);
-    if (form && form.get('intent') !== 'edit') {
-      const items = [...quantities]
-        .filter(([, quantity]) => quantity !== 0)
-        .map(([inventoryId, quantity]) => ({ inventoryId, quantity }));
+    if (
+      form &&
+      form.get('intent') !== 'edit' &&
+      (!error || priorTotal !== null)
+    ) {
       if (!items.length)
         throw new Error('Choose at least one item for your order.');
       if (!runs.some((run) => run.id === selectedId))
@@ -80,16 +112,10 @@ try {
           );
         }
       }
-      if (form.get('intent') === 'place') {
-        if (!api)
-          throw new Error('Order placement is disabled in the preview.');
-        await api.orders.place.mutate({ runId: selectedId, requestId, items });
-        return Astro.redirect('/orders?placed=1', 303);
-      }
       reviewing = true;
     }
   } else {
-    const catalog = await publicInventory();
+    const catalog = await publicInventory(Astro);
     runs = catalog.runs;
     selectedId ||= runs[0]?.id || '';
     inventory = catalog.inventory.filter((item) => item.runId === selectedId);
@@ -177,6 +203,35 @@ const slipDetails = selected && {
       <form method="post" class="shop-form order-review">
         <input type="hidden" name="runId" value={selectedId} />
         <input type="hidden" name="requestId" value={requestId} />
+        {customer && (
+          <input
+            type="hidden"
+            name="review"
+            value={checkoutReview(
+              selected!,
+              me.name,
+              customer,
+              lines.map((item) => ({
+                ...item,
+                inventoryId: item.id,
+                quantity: item.selectedQuantity,
+              })),
+            )}
+          />
+        )}
+        <input
+          type="hidden"
+          name="priorTotal"
+          value={slipDetails.total.cents}
+        />
+        {priorTotal !== null &&
+          Number.isSafeInteger(priorTotal) &&
+          priorTotal !== slipDetails.total.cents && (
+            <p class="shop-notice">
+              Your previous estimate was {money(priorTotal)}. The new estimate
+              is {money(slipDetails.total.cents)}.
+            </p>
+          )}
         {lines.map((item) => (
           <input
             type="hidden"

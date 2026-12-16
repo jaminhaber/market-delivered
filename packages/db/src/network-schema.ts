@@ -50,6 +50,18 @@ export const networks = pgTable('networks', {
     .defaultNow()
     .notNull(),
 });
+// Keep even encrypted storefront keys out of ordinary network queries.
+export const storefrontCredentials = pgTable('storefront_credentials', {
+  networkId: networkIdColumn().primaryKey(),
+  revision: uuid('revision').defaultRandom().notNull(),
+  secretEncrypted: text('secret_encrypted'),
+  revealedAt: timestamp('revealed_at', { withTimezone: true }),
+  previousEncrypted: text('previous_encrypted'),
+  previousExpiresAt: timestamp('previous_expires_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
 export const networkMemberships = pgTable(
   'network_memberships',
   {

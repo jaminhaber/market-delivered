@@ -6,13 +6,24 @@
     'Segoe UI',
     sans-serif;
   color: #25372c;
-  background: #f6f7f4;
+  background: #f7f8f7;
+  caret-color: #2d513c;
+  scrollbar-color: #9daf9f #f7f8f7;
+  text-underline-offset: 0.18em;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 }
 * {
   box-sizing: border-box;
+}
+::selection {
+  background: #cfe7d3;
+  color: #1f3629;
+}
+input::placeholder {
+  color: #607066;
+  opacity: 1;
 }
 body {
   margin: 0;
@@ -137,108 +148,64 @@ p {
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
-  padding: 1.2rem max(1.5rem, calc((100vw - 1050px) / 2));
+  padding: 0.625rem max(1.5rem, calc((100% - 1120px) / 2));
   background: white;
   border-bottom: 1px solid #dce3dc;
+  min-height: 3.75rem;
 }
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.65rem;
-  font-weight: 650;
-  text-decoration: none;
-  white-space: nowrap;
-}
+.brand,
+.header-link,
 .account-controls {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  font-size: 0.9rem;
+  gap: 0.5rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.brand {
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.brand svg {
+  color: #2d653f;
+}
+.account-controls {
+  gap: 1.25rem;
+  font-size: 0.875rem;
+  min-width: 0;
+}
+.header-link {
+  color: #2d513c;
+  min-height: 2.25rem;
+  font-weight: 500;
+}
+.header-link:hover,
+.storefront-link:hover {
+  text-decoration: underline;
+}
+.account-name {
+  border-left: 1px solid #dce3dc;
+  padding-left: 1.25rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #506156;
 }
 main {
   flex: 1;
-  width: min(100% - 3rem, 1050px);
+  width: min(100% - 3rem, 1120px);
   margin: 0 auto;
   padding: 2rem 0 3.5rem;
+}
+.assistant-setup {
+  max-width: 48rem;
+  margin: 0 auto;
+}
+.assistant-setup h1 {
+  margin-bottom: 1.5rem;
 }
 .account-page {
   width: min(100%, 460px);
   margin: 3rem auto;
-}
-.workspace {
-  max-width: 1050px;
-}
-.admin-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  margin-bottom: 1.5rem;
-}
-.admin-tabs button {
-  background: white;
-  color: #2d513c;
-  border-color: #ccd5ce;
-}
-.admin-tabs button[aria-pressed='true'] {
-  background: #2d513c;
-  color: white;
-}
-.statistics-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-.stat-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 1rem;
-  margin: 1rem 0 1.5rem;
-}
-.stat-cards > div {
-  padding: 1.2rem;
-  border: 1px solid #dce3dc;
-  border-radius: 10px;
-  background: white;
-}
-.stat-cards dt {
-  font-size: 0.85rem;
-  color: #5c7061;
-}
-.stat-cards dd {
-  margin: 0.5rem 0 0;
-  font-size: 1.8rem;
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-.statistics-table {
-  overflow-x: auto;
-}
-.statistics-table table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9rem;
-}
-.statistics-table th,
-.statistics-table td {
-  text-align: right;
-  padding: 1rem 0.8rem;
-  border-bottom: 1px solid #dce3dc;
-  font-variant-numeric: tabular-nums;
-}
-.statistics-table th:first-child {
-  text-align: left;
-  min-width: 170px;
-}
-.statistics-table small {
-  display: block;
-  font-weight: normal;
-  margin-top: 0.3rem;
-}
-.statistics-table:focus-visible {
-  outline: 3px solid #608c6c;
-  outline-offset: 3px;
 }
 .visually-hidden {
   position: absolute;
@@ -248,16 +215,6 @@ main {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-.page-heading {
-  margin: 0.75rem 0 2rem;
-}
-.eyebrow {
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  font-size: 0.75rem;
-  font-weight: 650;
-  color: #5c7061;
 }
 .panel {
   background: white;
@@ -355,15 +312,6 @@ details {
 summary {
   cursor: pointer;
 }
-footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 1.2rem max(1.5rem, calc((100vw - 1050px) / 2));
-  border-top: 1px solid #dce3dc;
-  color: #5c7061;
-  font-size: 0.8rem;
-}
 .skip-link {
   position: fixed;
   top: -100px;
@@ -376,14 +324,6 @@ footer {
   top: 1rem;
 }
 @media (max-width: 600px) {
-  .site-header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .account-controls {
-    width: 100%;
-    justify-content: space-between;
-  }
   .account-page {
     margin-top: 1rem;
   }
@@ -391,5 +331,431 @@ footer {
   .list-row {
     align-items: flex-start;
     flex-direction: column;
+  }
+}
+
+button.quiet {
+  color: #304b3b;
+  background: transparent;
+  border-color: transparent;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.5rem;
+}
+button.quiet:hover,
+button.action-trigger:has(+ :popover-open) {
+  background: #eaf0eb;
+}
+.account-controls button {
+  margin-right: -0.5rem;
+}
+.network-toolbar {
+  display: grid;
+  grid-template-columns: 1fr minmax(10rem, 15rem) auto auto;
+  align-items: center;
+  gap: 0.625rem;
+  margin-bottom: 1.125rem;
+}
+.network-toolbar h1,
+.assistant-setup h1 {
+  font-size: 1.625rem;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  margin-top: 0;
+}
+.network-toolbar h1 {
+  margin-bottom: 0;
+}
+.network-toolbar button,
+.network-toolbar input,
+.admin-dialog button {
+  font-size: 0.875rem;
+  font-weight: 500;
+  height: 2.375rem;
+  padding: 0 0.875rem;
+}
+.network-search {
+  position: relative;
+}
+.network-search svg {
+  color: #607066;
+  position: absolute;
+  left: 0.75rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.network-search input {
+  padding-left: 2.125rem;
+  border-color: #ccd5ce;
+  font-weight: 400;
+}
+.network-toolbar .refresh {
+  width: 2.375rem;
+  padding: 0;
+}
+.networks,
+.statistics table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: 0.875rem;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.networks {
+  background: white;
+  border: 1px solid #d8dfda;
+  border-radius: 8px;
+}
+.networks :is(th, td) {
+  padding: 0.75rem 1.125rem;
+  vertical-align: middle;
+  line-height: 1.45;
+}
+.networks th {
+  font-weight: 600;
+}
+.networks > thead th {
+  background: #eff3ef;
+  font-size: 0.8125rem;
+  color: #486050;
+}
+.networks > thead th:first-child {
+  border-top-left-radius: 7px;
+}
+.networks > thead th:last-child {
+  border-top-right-radius: 7px;
+}
+.networks > tbody > tr > :is(th, td) {
+  border-top: 1px solid #e0e6e1;
+}
+.network-row:hover {
+  background: #fafbfa;
+}
+.networks .origin {
+  width: 27%;
+}
+.storefront-link {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  color: #365c46;
+  text-decoration: none;
+  font-weight: 400;
+  max-width: 100%;
+}
+.storefront-link svg {
+  flex: none;
+  color: #607a69;
+}
+.networks .count {
+  width: 12%;
+  text-align: right;
+}
+.networks .secret {
+  width: 21%;
+  padding-left: 4%;
+}
+.secret-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #506156;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.secret-status::before {
+  content: '';
+  border-radius: 50%;
+  width: 0.45rem;
+  height: 0.45rem;
+  flex: none;
+  background: #849087;
+}
+.secret-status.pending::before {
+  background: #bf790f;
+}
+.secret-status.active::before {
+  background: #288352;
+}
+.secret-status.revoked::before {
+  background: #bb4637;
+}
+.secret small {
+  display: block;
+  margin-top: 0.25rem;
+}
+.networks .actions {
+  text-align: center;
+  width: 6rem;
+  position: relative;
+}
+.networks .no-results {
+  padding: 2rem 1rem;
+  text-align: center;
+  color: #53685a;
+}
+.copied {
+  position: absolute;
+  right: 80%;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0.4rem 0.6rem;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  background: #25372c;
+  border-radius: 5px;
+  color: white;
+}
+.action-menu {
+  position: absolute;
+  inset: auto;
+  margin: 0;
+  width: 13rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.3125rem;
+  border: 1px solid #d8dfda;
+  border-radius: 8px;
+  box-shadow:
+    0 6px 22px rgb(31 54 41 / 12%),
+    0 2px 5px rgb(31 54 41 / 6%);
+}
+.action-menu button {
+  width: 100%;
+  padding: 0.5625rem 0.6875rem;
+  font-size: 0.875rem;
+  gap: 0.65rem;
+  justify-content: flex-start;
+  color: #25372c;
+  background: white;
+  border: none;
+  border-radius: 4px;
+}
+.action-menu button:hover,
+.action-menu button:focus-visible {
+  background: #eff3ef;
+}
+.action-menu button:focus-visible {
+  outline-offset: -2px;
+}
+.action-menu svg {
+  width: 1rem;
+  height: 1rem;
+}
+.action-menu hr {
+  margin: 0.25rem;
+  border: 0;
+  border-top: 1px solid #dce3dc;
+}
+.action-menu .danger {
+  color: #9b3324;
+}
+.action-menu .danger:hover {
+  background: #fff1ef;
+}
+.expanded {
+  background: #f7f9f7;
+}
+.statistics {
+  position: relative;
+  padding: 0.5rem 2.5rem;
+}
+.statistics button {
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+.statistics table,
+.statistics p {
+  max-width: 36rem;
+  margin: auto;
+}
+.statistics :is(th, td) {
+  padding: 0.4rem;
+  text-align: right;
+}
+.statistics tbody th {
+  font-weight: 400;
+}
+.statistics th:first-child {
+  text-align: left;
+}
+.statistics tbody tr:first-child > * {
+  border-top: 1px solid #dce3dc;
+}
+.statistics p {
+  font-size: 0.8125rem;
+  margin-top: 0.625rem;
+}
+.admin-dialog {
+  color: inherit;
+  width: min(92vw, 30rem);
+  max-height: 90dvh;
+  font-size: 0.9375rem;
+  padding: clamp(1rem, 4vw, 1.5rem);
+  border: 1px solid #dce3dc;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.admin-dialog::backdrop {
+  background: rgb(19 34 25 / 42%);
+}
+.admin-dialog h2 {
+  margin: 0;
+}
+.admin-dialog .muted {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+}
+.admin-dialog .inline-actions {
+  justify-content: flex-end;
+}
+.admin-dialog .destructive {
+  background: #9b3324;
+  border-color: #9b3324;
+}
+.admin-dialog label {
+  grid-template-columns: minmax(0, 1fr);
+}
+.admin-dialog > label + label,
+.network-form {
+  margin-top: 1rem;
+}
+.network-form,
+.network-identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.875rem;
+}
+.network-identity {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+.network-form p,
+.network-form .notice,
+.network-form .inline-actions {
+  margin: 0;
+}
+.admin-dialog :is(input, textarea) {
+  font-weight: 400;
+  padding: 0.6rem;
+}
+.admin-dialog :read-only:is(input, textarea) {
+  font: 0.875rem/1.5 monospace;
+  background: #f6f7f4;
+}
+@media (max-width: 900px) {
+  .networks :is(th, td) {
+    padding-inline: 0.75rem;
+  }
+  .networks .secret {
+    padding-left: 1.25rem;
+  }
+  .networks .actions {
+    width: 5rem;
+  }
+}
+@media (max-width: 780px) {
+  .account-name,
+  .mobile-origin svg {
+    display: none;
+  }
+  .mobile-origin {
+    margin-top: 0.2rem;
+    font-size: 0.8125rem;
+  }
+  .mobile-origin .storefront-link {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .networks .secret {
+    width: 26%;
+  }
+  .networks .count {
+    width: 16%;
+  }
+  .statistics {
+    padding: 2rem 0 0;
+  }
+}
+@media (max-width: 640px) {
+  .site-header {
+    gap: 0.375rem;
+    padding: 0.5rem 1rem;
+    min-height: 3.375rem;
+  }
+  .brand {
+    font-size: 0.9375rem;
+    gap: 0.375rem;
+  }
+  .account-controls {
+    gap: 0.5rem;
+  }
+  .account-controls button span,
+  .header-link svg {
+    display: none;
+  }
+  main {
+    width: calc(100% - 2rem);
+    padding-top: 1.25rem;
+  }
+  .network-toolbar {
+    grid-template-columns: 1fr auto;
+    gap: 0.875rem 0.5rem;
+    margin-bottom: 0.875rem;
+  }
+  .add-network {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+  .network-toolbar h1 {
+    font-size: 1.375rem;
+    grid-row: 1;
+    grid-column: 1;
+    justify-self: start;
+  }
+  .network-toolbar input,
+  .network-form input {
+    font-size: 1rem;
+  }
+  .networks .secret {
+    width: 30%;
+    padding-left: 0.5rem;
+    padding-right: 0;
+  }
+  .networks .actions {
+    width: 4.5rem;
+    padding-inline: 0.5rem;
+  }
+  .action-menu button {
+    min-height: 2.625rem;
+  }
+  .statistics table {
+    font-size: 0.8125rem;
+  }
+  .networks .statistics :is(th, td) {
+    padding-inline: 0.25rem;
+  }
+}
+@media (max-width: 360px) {
+  .site-header {
+    padding-inline: 0.75rem;
+  }
+  .account-controls,
+  .networks > thead th {
+    font-size: 0.75rem;
+  }
+  .account-controls {
+    gap: 0;
+  }
+  .networks .actions {
+    width: 4rem;
+  }
+  .network-toolbar .add-network {
+    padding-inline: 0.625rem;
   }
 }

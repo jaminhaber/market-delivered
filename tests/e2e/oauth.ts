@@ -39,7 +39,7 @@ export async function connectAssistant(
     expect(registration.status(), await registration.text()).toBe(201);
     const { client_id: clientId } = await registration.json();
     const login = await client.post(authPath + '/sign-in/email', {
-      headers: { Origin: oauthOrigin },
+      headers: { Origin: new URL(resource).origin },
       data: { email, password },
     });
     expect(login.status(), await login.text()).toBe(200);
@@ -68,7 +68,7 @@ export async function connectAssistant(
         : '/oauth/authorize',
     );
     const consent = await client.post(authPath + '/oauth2/consent', {
-      headers: { Origin: oauthOrigin },
+      headers: { Origin: new URL(resource).origin },
       data: { accept: true, oauth_query: consentUrl.search.slice(1) },
     });
     expect(consent.status(), await consent.text()).toBe(200);

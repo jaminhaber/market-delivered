@@ -3,6 +3,7 @@ import cors from '@fastify/cors';
 import { fastifyTRPCPlugin } from '@trpc/server/adapters/fastify';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { Database } from '@market/db';
+import type { StorefrontCredentials } from './storefront-credentials.js';
 import { adminRouter } from './admin-router.js';
 import { createAuth, type AuthConfig } from './auth.js';
 import { permissions } from './networks.js';
@@ -12,7 +13,11 @@ import { forwardAuth, RPC_BATCH_LIMIT } from './http.js';
 export async function registerAdminRoutes(
   server: FastifyInstance,
   db: Database,
-  config: AuthConfig & { networkSecret: string },
+  config: AuthConfig & {
+    networkSecret: string;
+    storefrontEncryptionSecret: string;
+    credentials: StorefrontCredentials;
+  },
 ) {
   const auth = createAuth(db, {
     ...config,
@@ -50,6 +55,8 @@ export async function registerAdminRoutes(
         return {
           db,
           secret: config.networkSecret,
+          storefrontEncryptionSecret: config.storefrontEncryptionSecret,
+          credentials: config.credentials,
           production: config.production,
           actor:
             current && access

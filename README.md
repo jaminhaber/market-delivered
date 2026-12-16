@@ -18,8 +18,8 @@ network ID; its pages have no network selector or platform configuration.
 
 One backend serves business routes at `/trpc`, global administration at
 `/admin/trpc`, and an account-wide admin assistant endpoint at `/mcp`. Silverstreak
-exposes a separate, network-bound `/api/mcp` proxy. OAuth login and consent run on
-the admin origin, with separate issuer paths for network grants. See [MCP](docs/mcp.md).
+exposes a separate, network-bound `/api/mcp` proxy. Silverstreak hosts its own
+assistant login and consent. Account-wide connections use the admin origin. See [MCP](docs/mcp.md).
 Admin connection tokens identify the user for platform and business tools, which
 check current roles on every operation and require explicit network IDs. A
 Silverstreak connection defaults to its fixed network and rejects other IDs.
@@ -57,8 +57,10 @@ Provision Silverstreak explicitly:
 npm run network:create -- silverstreak "Silverstreak" http://localhost:4321
 ```
 
-Put the returned UUID in `SILVERSTREAK_NETWORK_ID` in
-`apps/silverstreak/.env`, then restart the dev processes. For an existing network,
+Under **Networks**, open Silverstreak’s **Actions** menu (…). Select **Reveal once**
+or **Generate secret**. Put its UUID and secret in
+`apps/silverstreak/.env` as `SILVERSTREAK_NETWORK_ID` and `STOREFRONT_PROXY_SECRET`,
+then restart the dev processes. For an existing network,
 use `npm run network:configure -- its-slug http://localhost:4321` instead.
 
 ```sh
@@ -85,6 +87,7 @@ npm run build
 npm run test:db
 npx playwright install chromium webkit
 npm run test:e2e
+npm run test:ui:mock
 ```
 
 Integration tests use only a database ending in `_e2e` and dedicated test ports.
@@ -108,7 +111,10 @@ Deploy three Vercel projects from this monorepo: the repository root for the
 shared backend, `apps/admin` for global administration, and `apps/silverstreak`
 for the customer website. Both frontends point to the same backend and can use
 independent domains. The admin frontend's server-side routing proxy and
-Silverstreak's SSR proxy keep cookies on each frontend's own host.
+Silverstreak's SSR proxy keep cookies on each frontend's own host. Set
+`STOREFRONT_ENCRYPTION_SECRET` on the API and the separate per-network
+`STOREFRONT_PROXY_SECRET` on Silverstreak. See [storefront credentials](docs/configuration.md#storefront-credentials).
+Verify the business sender in the platform mail account before enabling email.
 
 See [deployment](docs/deployment.md), [architecture](docs/architecture.md), and
 [local setup](docs/getting-started.md).

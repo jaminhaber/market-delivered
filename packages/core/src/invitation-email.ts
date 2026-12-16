@@ -21,7 +21,7 @@ export async function sendInvitationEmail(
     throw new TRPCError({
       code: 'PRECONDITION_FAILED',
       message:
-        'Invitation email delivery requires RESEND_API_KEY and EMAIL_FROM. Configure email delivery before retrying.',
+        'Invitation email delivery requires a configured provider and business sender.',
     });
   if (!network.frontendOrigin)
     throw new TRPCError({
@@ -39,7 +39,7 @@ export async function sendInvitationEmail(
       input.email,
       `You’re invited to ${network.name.replace(/[\r\n]/g, ' ')}`,
       url.href,
-      `You’re invited to ${network.name} as a ${role}. Sign up within seven days using this email address: ${input.email}`,
+      `You’re invited to ${network.name} as ${role === 'administrator' ? 'an' : 'a'} ${role}. Already have an account? Sign in to add access. Otherwise, create an account using ${input.email}. This invitation expires in seven days.`,
     );
   } catch (cause) {
     await ops.revokeInvitation(id);

@@ -5,7 +5,7 @@ import { nonCancelledOrderStatuses } from '../server/order-statuses';
 import { marketApi, messageFor } from '../server/market';
 Astro.response.headers.set('Cache-Control', 'no-store');
 let orders: Awaited<
-  ReturnType<ReturnType<typeof marketApi>['orders']['list']['query']>
+  ReturnType<ReturnType<typeof marketApi>['orders']['mine']['query']>
 > = [];
 let error = '';
 const includeCancelled = Astro.url.searchParams.get('includeCancelled') === '1';
@@ -24,9 +24,7 @@ try {
     );
   }
   [orders, markets] = await Promise.all([
-    api.orders.list.query({
-      scope: 'mine',
-      limit: 100,
+    api.orders.mine.query({
       statuses: includeCancelled ? [] : nonCancelledOrderStatuses,
     }),
     api.markets.list.query(),
@@ -42,9 +40,12 @@ try {
     <div class="shop-links">
       <a href="/order">Shop the market</a>
     </div>
-    {Astro.url.searchParams.has('placed') && (
+    {orders.some(
+      (order) => order.id === Astro.url.searchParams.get('placed'),
+    ) && (
       <p class="shop-notice" role="status">
-        Your order is placed. We’ll take it from here.
+        Order {Astro.url.searchParams.get('placed')?.slice(0, 8)} is placed.
+        We’ll take it from here.
       </p>
     )}
     {Astro.url.searchParams.has('cancelled') && (
@@ -71,7 +72,7 @@ try {
               ?.timezone || 'UTC'
           }
         >
-          {order.status === 'placed' && (
+          {order.canCancel && (
             <form method="post" data-confirm-cancel>
               <input type="hidden" name="orderId" value={order.id} />
               <button class="quiet-button">Cancel order</button>

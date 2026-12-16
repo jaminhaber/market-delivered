@@ -44,6 +44,9 @@ try {
         <br />
         {driver.profile.vehicle} · {driver.profile.status}
       </p>
+      {driver.profile.status === 'approved' && !driver.ready && (
+        <p>Waiting for driver profile details.</p>
+      )}
       <div class="shop-links">
         {driver.profile.status !== 'approved' && (
           <form method="post">

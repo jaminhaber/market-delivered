@@ -10,6 +10,7 @@ import {
   combinedPurchaseInput,
   customerProfileInput,
   driverProfileInput,
+  driverSetup,
   operations,
   marketInput,
   runInput,
@@ -33,6 +34,8 @@ import {
   driverWorkspace,
   driverOrders,
   myOrders,
+  customerOrder,
+  customerOrders,
   listOrders,
   recentJobRuns,
   runDetail,
@@ -58,8 +61,7 @@ export type Context = {
   actor: Actor | null;
   googleMapsKey?: string;
   images?: ImagesConfig;
-  email?: EmailConfig;
-  oauthOrigin: string;
+  invitationEmail?: () => Promise<EmailConfig>;
   network: Awaited<ReturnType<typeof resolveNetwork>>;
 };
 const t = initTRPC.context<Context>().create({
@@ -121,7 +123,7 @@ export const appRouter = t.router({
     url: new URL('/api/mcp', ctx.network.frontendOrigin!).href,
     connectUrl: new URL(
       `/oauth/networks/${ctx.network.id}/connect`,
-      ctx.oauthOrigin,
+      ctx.network.frontendOrigin!,
     ).href,
   })),
   me: t.procedure.query(async ({ ctx }) => {
@@ -153,14 +155,14 @@ export const appRouter = t.router({
       email: ctx.actor.email,
       admin: ctx.actor.admin,
       customer: customer ?? null,
-      driver: driver ?? null,
+      driver: driver ? { ...driver, ...driverSetup(driver) } : null,
     };
   }),
   invitation: publicProcedure
     .input(z.object({ token: z.string().min(32).max(256) }))
     .query(async ({ ctx, input }) => {
       const [invite] = await ctx.db
-        .select({ email: s.invitations.email })
+        .select({ email: s.invitations.email, role: s.invitations.role })
         .from(s.invitations)
         .where(
           s.networkWhere(
@@ -235,7 +237,7 @@ export const appRouter = t.router({
             }),
           )
           .onConflictDoNothing();
-        if (invite.role === 'driver')
+        if (invite.role === 'driver') {
           await tx
             .insert(s.driverProfiles)
             .values(
@@ -248,7 +250,25 @@ export const appRouter = t.router({
               }),
             )
             .onConflictDoNothing();
-        return { success: true };
+          const [driver] = await tx
+            .select()
+            .from(s.driverProfiles)
+            .where(
+              s.networkWhere(
+                tx,
+                s.driverProfiles,
+                eq(s.driverProfiles.userId, ctx.actor!.id),
+              ),
+            )
+            .for('share');
+          ensure(
+            driver?.status === 'approved',
+            'Your driver access needs administrator review. Contact the business before accepting this invitation.',
+            'CONFLICT',
+          );
+          return { success: true, setupRequired: !driverSetup(driver).ready };
+        }
+        return { success: true, setupRequired: false };
       });
     }),
   addresses: t.router({
@@ -389,14 +409,12 @@ export const appRouter = t.router({
           .extend({ scope: z.enum(['mine', 'network']).default('mine') })
           .prefault({}),
       )
-      .query(({ ctx, input }) => {
+      .query(async ({ ctx, input }) => {
         if (input.scope === 'network') {
           ensure(ctx.actor.admin, 'Administrator access required', 'FORBIDDEN');
+          return listOrders(ctx.db, input);
         }
-        return listOrders(ctx.db, {
-          ...input,
-          customerId: input.scope === 'mine' ? ctx.actor.id : undefined,
-        });
+        return customerOrders(ctx.db, ctx.actor.id, input);
       }),
     recordCash: authenticated
       .input(
@@ -426,6 +444,9 @@ export const appRouter = t.router({
         z.object({
           runId: z.uuid(),
           requestId: z.uuid(),
+          review: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/, 'Review your order before confirming.'),
           items: z
             .array(
               z.object({
@@ -437,10 +458,14 @@ export const appRouter = t.router({
             .max(100),
         }),
       )
-      .mutation(({ ctx, input }) => ctx.ops.placeOrder(input)),
+      .mutation(async ({ ctx, input }) =>
+        customerOrder(await ctx.ops.placeOrder(input)),
+      ),
     cancel: authenticated
       .input(id)
-      .mutation(({ ctx, input }) => ctx.ops.cancelOrder(input.id)),
+      .mutation(async ({ ctx, input }) =>
+        customerOrder(await ctx.ops.cancelOrder(input.id)),
+      ),
   }),
   driver: t.router({
     workspace: authenticated
@@ -581,7 +606,7 @@ export const appRouter = t.router({
       ),
   }),
   farms: t.router({
-    list: authenticated.query(({ ctx }) =>
+    list: admin.query(({ ctx }) =>
       ctx.db
         .select()
         .from(s.farms)
@@ -653,8 +678,8 @@ export const appRouter = t.router({
     runSchedulingJob: admin.mutation(({ ctx }) =>
       s.runMarketRunsJob(ctx.db, 'admin'),
     ),
-    schedules: admin.query(({ ctx }) =>
-      ctx.db
+    schedules: admin.query(async ({ ctx }) => {
+      const schedules = await ctx.db
         .select({ schedule: s.marketSchedules, market: s.markets })
         .from(s.marketSchedules)
         .where(s.networkWhere(ctx.db, s.marketSchedules))
@@ -666,14 +691,45 @@ export const appRouter = t.router({
             eq(s.marketSchedules.marketId, s.markets.id),
           ),
         )
-        .orderBy(asc(s.markets.name), asc(s.marketSchedules.weekday)),
-    ),
+        .orderBy(asc(s.markets.name), asc(s.marketSchedules.weekday));
+      // A preview only. Recheck under the run lock when saving.
+      const dates = await ctx.db
+        .select({
+          scheduleId: s.marketRuns.scheduleId,
+          startsAt: s.marketRuns.startsAt,
+          hasOrders: sql<boolean>`count(${s.orders.id}) > 0`,
+        })
+        .from(s.marketRuns)
+        .leftJoin(
+          s.orders,
+          s.networkWhere(ctx.db, s.orders, eq(s.orders.runId, s.marketRuns.id)),
+        )
+        .where(
+          s.networkWhere(
+            ctx.db,
+            s.marketRuns,
+            and(
+              eq(s.marketRuns.status, 'scheduled'),
+              sql`${s.marketRuns.cutoffAt} > now() and ${s.marketRuns.scheduleId} is not null`,
+            ),
+          ),
+        )
+        .groupBy(s.marketRuns.id)
+        .orderBy(asc(s.marketRuns.startsAt));
+      return schedules.map((row) => ({
+        ...row,
+        dates: dates.filter((date) => date.scheduleId === row.schedule.id),
+      }));
+    }),
     saveSchedule: admin
       .input(scheduleInput)
       .mutation(({ ctx, input }) => ctx.ops.saveSchedule(input)),
     saveScheduleInventory: admin
       .input(scheduleInventoryInput)
       .mutation(({ ctx, input }) => ctx.ops.saveScheduleInventory(input)),
+    emailStatus: admin.query(({ ctx }) => ({
+      senderConfigured: !!ctx.network.emailFrom,
+    })),
     invitations: admin.query(({ ctx }) =>
       ctx.db
         .select({
@@ -699,8 +755,13 @@ export const appRouter = t.router({
       .mutation(({ ctx, input }) => ctx.ops.createInvitation(input)),
     emailInvite: admin
       .input(invitationEmailInput)
-      .mutation(({ ctx, input }) =>
-        sendInvitationEmail(ctx.ops, ctx.network, ctx.email ?? {}, input),
+      .mutation(async ({ ctx, input }) =>
+        sendInvitationEmail(
+          ctx.ops,
+          ctx.network,
+          (await ctx.invitationEmail?.()) ?? {},
+          input,
+        ),
       ),
     revokeInvite: admin
       .input(id)
@@ -744,16 +805,18 @@ export const appRouter = t.router({
     detail: admin
       .input(id)
       .query(({ ctx, input }) => runDetail(ctx.db, input.id, ctx.actor)),
-    drivers: admin.query(({ ctx }) =>
-      ctx.db
-        .select({
-          profile: s.driverProfiles,
-          name: s.user.name,
-          email: s.user.email,
-        })
-        .from(s.driverProfiles)
-        .where(s.networkWhere(ctx.db, s.driverProfiles))
-        .innerJoin(s.user, eq(s.user.id, s.driverProfiles.userId)),
+    drivers: admin.query(async ({ ctx }) =>
+      (
+        await ctx.db
+          .select({
+            profile: s.driverProfiles,
+            name: s.user.name,
+            email: s.user.email,
+          })
+          .from(s.driverProfiles)
+          .where(s.networkWhere(ctx.db, s.driverProfiles))
+          .innerJoin(s.user, eq(s.user.id, s.driverProfiles.userId))
+      ).map((row) => ({ ...row, ...driverSetup(row.profile) })),
     ),
     reviewDriver: admin
       .input(

@@ -1,6 +1,11 @@
-import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import * as s from '@market/db';
-import { ensure, type Actor } from './operations.js';
+import {
+  ensure,
+  driverSetup,
+  canCancelOrder,
+  type Actor,
+} from './operations.js';
 export function recentJobRuns(db: s.Database, includeEmpty = false) {
   return db
     .select()
@@ -9,7 +14,12 @@ export function recentJobRuns(db: s.Database, includeEmpty = false) {
       s.networkWhere(
         db,
         s.backgroundJobRuns,
-        includeEmpty ? undefined : gt(s.backgroundJobRuns.impactedEntities, 0),
+        includeEmpty
+          ? undefined
+          : or(
+              eq(s.backgroundJobRuns.status, 'failed'),
+              gt(s.backgroundJobRuns.impactedEntities, 0),
+            ),
       ),
     )
     .orderBy(desc(s.backgroundJobRuns.startedAt), desc(s.backgroundJobRuns.id))
@@ -88,7 +98,7 @@ export async function driverOrderDetail(
       ),
     );
   ensure(
-    actor.admin || driver?.status === 'approved',
+    actor.admin || (driver && driverSetup(driver).ready),
     'Approved driver access required',
     'FORBIDDEN',
   );
@@ -156,7 +166,7 @@ export async function runDetail(db: s.Database, id: string, actor: Actor) {
     .orderBy(asc(s.orders.createdAt), asc(s.orders.id));
   return { run, orders: await orderDetails(db, rows) };
 }
-export async function listOrders(
+function orderRows(
   db: s.Database,
   input: {
     customerId?: string;
@@ -166,37 +176,136 @@ export async function listOrders(
     offset?: number;
   },
 ) {
-  return orderDetails(
-    db,
-    await db
-      .select()
-      .from(s.orders)
+  return db
+    .select()
+    .from(s.orders)
+    .where(
+      s.networkWhere(
+        db,
+        s.orders,
+        and(
+          input.customerId
+            ? eq(s.orders.customerId, input.customerId)
+            : undefined,
+          input.runId ? eq(s.orders.runId, input.runId) : undefined,
+          input.statuses?.length
+            ? inArray(s.orders.status, input.statuses)
+            : undefined,
+        ),
+      ),
+    )
+    .orderBy(desc(s.orders.createdAt), desc(s.orders.id))
+    .limit(input.limit ?? 100)
+    .offset(input.offset ?? 0);
+}
+export async function listOrders(
+  db: s.Database,
+  input: Parameters<typeof orderRows>[1],
+) {
+  return orderDetails(db, await orderRows(db, input));
+}
+// Keep personal views identical for customers, drivers and administrators.
+// Never spread full rows here. Staff notes, costs and audit events are private.
+export function customerOrder(order: typeof s.orders.$inferSelect) {
+  const {
+    id,
+    requestId,
+    runId,
+    status,
+    customerName,
+    phone,
+    address,
+    deliveryNotes,
+    deliveryFeeCents,
+    estimatedTotalCents,
+    actualTotalCents,
+    createdAt,
+    deliveredAt,
+  } = order;
+  return {
+    id,
+    requestId,
+    runId,
+    status,
+    customerName,
+    phone,
+    address,
+    deliveryNotes,
+    deliveryFeeCents,
+    estimatedTotalCents,
+    actualTotalCents,
+    createdAt,
+    deliveredAt,
+  };
+}
+
+export async function customerOrders(
+  db: s.Database,
+  userId: string,
+  options: Omit<Parameters<typeof listOrders>[1], 'customerId'>,
+) {
+  const rows = await orderRows(db, { ...options, customerId: userId });
+  if (!rows.length) return [];
+  const [runs, items] = await Promise.all([
+    db
+      .select({
+        id: s.marketRuns.id,
+        marketId: s.marketRuns.marketId,
+        status: s.marketRuns.status,
+        deliveryStartAt: s.marketRuns.deliveryStartAt,
+        deliveryEndAt: s.marketRuns.deliveryEndAt,
+        cutoffAt: s.marketRuns.cutoffAt,
+      })
+      .from(s.marketRuns)
       .where(
         s.networkWhere(
           db,
-          s.orders,
-          and(
-            input.customerId
-              ? eq(s.orders.customerId, input.customerId)
-              : undefined,
-            input.runId ? eq(s.orders.runId, input.runId) : undefined,
-            input.statuses?.length
-              ? inArray(s.orders.status, input.statuses)
-              : undefined,
+          s.marketRuns,
+          inArray(s.marketRuns.id, [...new Set(rows.map((row) => row.runId))]),
+        ),
+      ),
+    db
+      .select({
+        orderId: s.orderItems.orderId,
+        name: s.orderItems.name,
+        farmName: s.orderItems.farmName,
+        unit: s.orderItems.unit,
+        priceCents: s.orderItems.priceCents,
+        quantity: s.orderItems.quantity,
+        fulfilledQuantity: s.orderItems.fulfilledQuantity,
+      })
+      .from(s.orderItems)
+      .where(
+        s.networkWhere(
+          db,
+          s.orderItems,
+          inArray(
+            s.orderItems.orderId,
+            rows.map((row) => row.id),
           ),
         ),
-      )
-      .orderBy(desc(s.orders.createdAt), desc(s.orders.id))
-      .limit(input.limit ?? 100)
-      .offset(input.offset ?? 0),
-  );
+      ),
+  ]);
+  const now = new Date();
+  return rows.map((order) => {
+    const run = runs.find((run) => run.id === order.runId)!;
+    return {
+      ...customerOrder(order),
+      run,
+      canCancel: canCancelOrder(order, run, now),
+      items: items
+        .filter((item) => item.orderId === order.id)
+        .map(({ orderId, ...item }) => item),
+    };
+  });
 }
+
 export function myOrders(
   db: s.Database,
   userId: string,
   statuses: (typeof s.orderStatus.enumValues)[number][] = [],
 ) {
-  return listOrders(db, { customerId: userId, statuses });
+  return customerOrders(db, userId, { statuses });
 }
 export type DriverView = 'available' | 'mine';
 type ReadDb = Pick<s.Database, 'select'>;
@@ -247,7 +356,7 @@ async function requireDriver(db: ReadDb, actor: Actor) {
       ),
     );
   ensure(
-    actor.globalAdmin || profile?.status === 'approved',
+    actor.globalAdmin || (profile && driverSetup(profile).ready),
     'Approved driver access required',
     'FORBIDDEN',
   );

@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Sprout } from 'lucide-react';
+import { ArrowLeft, LogOut, Plug, Sprout } from 'lucide-react';
 import { api } from './api';
 import { signOut } from './auth';
 import { AuthForm } from './Account';
 import { OAuthPage } from './OAuthConsent';
 import { GlobalAdmin } from './GlobalAdmin';
+import { McpSetupInstructions } from './McpSetupInstructions';
 import { ErrorState, Loading, Panel } from './ui';
 
 export function App() {
@@ -18,6 +19,8 @@ function AdminApp() {
   const [signOutError, setSignOutError] = useState<unknown>(null);
   const params = new URLSearchParams(location.search);
   const accountLink = params.has('token') || params.has('error');
+
+  const assistant = params.get('view') === 'assistant';
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -37,18 +40,30 @@ function AdminApp() {
       </a>
       <header className="site-header">
         <a className="brand" href="/" aria-label="Market Delivered home">
-          <Sprout size={25} aria-hidden="true" />
+          <Sprout size={22} aria-hidden="true" />
           Market Delivered
         </a>
         {me.data && (
           <div className="account-controls">
-            <span>{me.data.name}</span>
+            {me.data.globalAdmin && !accountLink && (
+              <a
+                className="header-link"
+                href={assistant ? '/' : '?view=assistant'}
+              >
+                {assistant ? <ArrowLeft size={16} /> : <Plug size={16} />}
+                {assistant ? 'Networks' : 'Assistant setup'}
+              </a>
+            )}
+            <span className="account-name">{me.data.name}</span>
             <button
-              className="secondary"
+              className="quiet"
+              aria-label={signingOut ? 'Signing out…' : 'Sign out'}
+              title="Sign out"
               disabled={signingOut}
               onClick={() => void handleSignOut()}
             >
-              {signingOut ? 'Signing out…' : 'Sign out'}
+              <LogOut size={16} aria-hidden="true" />
+              <span>{signingOut ? 'Signing out…' : 'Sign out'}</span>
             </button>
           </div>
         )}
@@ -72,14 +87,16 @@ function AdminApp() {
               </p>
             </Panel>
           </div>
+        ) : assistant ? (
+          <section className="assistant-setup">
+            <h1>Assistant setup</h1>
+            <McpSetupInstructions />
+            <a href="/oauth/connect">Manage assistant connections</a>
+          </section>
         ) : (
           <GlobalAdmin />
         )}
       </main>
-      <footer>
-        <span>Market Delivered</span>
-        <span>Platform administration</span>
-      </footer>
     </>
   );
 }

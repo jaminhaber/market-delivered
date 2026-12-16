@@ -3,6 +3,7 @@ import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import * as s from '@market/db';
 import { z } from 'zod';
 import { createHash, randomBytes } from 'node:crypto';
+import { checkoutReview } from './checkout.js';
 import { addressInput, formatAddress } from './addresses.js';
 export type Actor = {
   id: string;
@@ -17,7 +18,12 @@ type Tx = Parameters<Parameters<s.Database['transaction']>[0]>[0];
 export function ensure(
   condition: unknown,
   message: string,
-  code: 'BAD_REQUEST' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' = 'BAD_REQUEST',
+  code:
+    | 'BAD_REQUEST'
+    | 'FORBIDDEN'
+    | 'NOT_FOUND'
+    | 'CONFLICT'
+    | 'PRECONDITION_FAILED' = 'BAD_REQUEST',
 ): asserts condition {
   if (!condition) throw new TRPCError({ code, message });
 }
@@ -275,6 +281,21 @@ async function audit(tx: Tx, actor: Actor, action: string, targetId: string) {
     .insert(s.auditEvents)
     .values(s.networkValues(tx, { actorId: actor.id, action, targetId }));
 }
+export function driverSetup(profile: typeof s.driverProfiles.$inferSelect) {
+  const missing = [];
+  if (profile.phone.trim().length < 7) missing.push('driver phone number');
+  if (profile.vehicle.trim().length < 2) missing.push('vehicle');
+  return {
+    ready: profile.status === 'approved' && !missing.length,
+    message:
+      profile.status !== 'approved'
+        ? 'An approved driver profile is required. Contact your administrator for access.'
+        : missing.length
+          ? `Add your ${missing.join(' and ')} to start claiming orders.`
+          : '',
+  };
+}
+
 async function driverCheck(tx: Tx, actor: Actor) {
   const [driver] = await tx
     .select()
@@ -287,13 +308,9 @@ async function driverCheck(tx: Tx, actor: Actor) {
       ),
     )
     .for('share');
-  ensure(
-    driver?.status === 'approved' &&
-      driver.phone.length >= 7 &&
-      driver.vehicle.length >= 2,
-    'An approved driver profile is required',
-    'FORBIDDEN',
-  );
+  ensure(driver, 'An approved driver profile is required', 'FORBIDDEN');
+  const setup = driverSetup(driver);
+  ensure(setup.ready, setup.message, 'FORBIDDEN');
 }
 async function claimOrders(
   tx: Tx,
@@ -469,6 +486,109 @@ async function finalizeShopping(
     }),
   );
 }
+// Weekly edits reuse future unsold dates, including their IDs and stock.
+// Lock the schedule (upsert in saveSchedule), then runs before checking for orders.
+// Do not move sold, cancelled, completed or already closed dates.
+async function reconcileSchedule(
+  tx: Tx,
+  schedule: typeof s.marketSchedules.$inferSelect,
+  timezone: string,
+) {
+  const day = sql`(${s.marketRuns.startsAt} AT TIME ZONE ${timezone})::date`;
+  const localTime = (minutes: number) =>
+    sql<Date>`(${day} + make_interval(mins => ${minutes})) AT TIME ZONE ${timezone}`;
+  const dates = await tx
+    .select({
+      run: s.marketRuns,
+      starts: localTime(schedule.opensMinute).as('new_start'),
+      ends: localTime(schedule.closesMinute).as('new_end'),
+    })
+    .from(s.marketRuns)
+    .where(
+      s.networkWhere(
+        tx,
+        s.marketRuns,
+        and(
+          eq(s.marketRuns.scheduleId, schedule.id),
+          eq(s.marketRuns.status, 'scheduled'),
+          sql`${s.marketRuns.cutoffAt} > now()`,
+        ),
+      ),
+    )
+    .orderBy(asc(s.marketRuns.id))
+    .for('update');
+  for (const { run, starts, ends } of dates) {
+    const startsAt = new Date(starts);
+    const endsAt = new Date(ends);
+    const cutoffAt = new Date(+startsAt - schedule.cutoffMinutes * 60000);
+    const deliveryStartAt = new Date(
+      +startsAt + schedule.deliveryDelayMinutes * 60000,
+    );
+    const deliveryEndAt = new Date(
+      +deliveryStartAt + schedule.deliveryDurationMinutes * 60000,
+    );
+    if (
+      +cutoffAt <= Date.now() ||
+      (+run.startsAt === +startsAt &&
+        +run.endsAt === +endsAt &&
+        +run.cutoffAt === +cutoffAt &&
+        +run.deliveryStartAt === +deliveryStartAt &&
+        +run.deliveryEndAt === +deliveryEndAt &&
+        run.deliveryFeeCents === schedule.deliveryFeeCents)
+    )
+      continue;
+    const [order] = await tx
+      .select({ id: s.orders.id })
+      .from(s.orders)
+      .where(s.networkWhere(tx, s.orders, eq(s.orders.runId, run.id)))
+      .limit(1);
+    if (order) continue;
+    const [collision] = await tx
+      .select({ id: s.marketRuns.id })
+      .from(s.marketRuns)
+      .where(
+        s.networkWhere(
+          tx,
+          s.marketRuns,
+          and(
+            eq(s.marketRuns.marketId, run.marketId),
+            eq(s.marketRuns.startsAt, startsAt),
+            sql`${s.marketRuns.id} <> ${run.id}`,
+          ),
+        ),
+      )
+      .limit(1);
+    ensure(
+      !collision,
+      'Another market run already uses the new start time. Review the existing dates first.',
+      'CONFLICT',
+    );
+    await tx
+      .update(s.marketRuns)
+      .set({
+        startsAt,
+        endsAt,
+        cutoffAt,
+        deliveryStartAt,
+        deliveryEndAt,
+        deliveryFeeCents: schedule.deliveryFeeCents,
+      })
+      .where(s.networkWhere(tx, s.marketRuns, eq(s.marketRuns.id, run.id)));
+  }
+}
+
+export function canCancelOrder(
+  order: Pick<typeof s.orders.$inferSelect, 'status'>,
+  run: Pick<typeof s.marketRuns.$inferSelect, 'status' | 'cutoffAt'>,
+  now: Date,
+) {
+  return (
+    ['placed', 'claimed'].includes(order.status) &&
+    run.status === 'scheduled' &&
+    run.cutoffAt > now
+  );
+}
+
 export function operations(db: s.Database, actor: Actor) {
   function admin() {
     ensure(actor.admin, 'Administrator access required', 'FORBIDDEN');
@@ -678,6 +798,8 @@ export function operations(db: s.Database, actor: Actor) {
             set: input,
           })
           .returning();
+        if (schedule!.active)
+          await reconcileSchedule(tx, schedule!, market.timezone);
         await audit(tx, actor, 'schedule.saved', schedule!.id);
         return schedule!;
       });
@@ -1116,6 +1238,7 @@ export function operations(db: s.Database, actor: Actor) {
     async placeOrder(input: {
       runId: string;
       requestId: string;
+      review: string;
       items: { inventoryId: string; quantity: number }[];
     }) {
       return db.transaction(async (tx) => {
@@ -1139,6 +1262,29 @@ export function operations(db: s.Database, actor: Actor) {
             'Request ID belongs to a different run',
             'CONFLICT',
           );
+          const saved = await tx
+            .select()
+            .from(s.orderItems)
+            .where(
+              s.networkWhere(
+                tx,
+                s.orderItems,
+                eq(s.orderItems.orderId, previous.id),
+              ),
+            );
+          const requested = new Map(
+            input.items.map((item) => [item.inventoryId, item.quantity]),
+          );
+          ensure(
+            saved.length === input.items.length &&
+              saved.every(
+                (line) => requested.get(line.inventoryId) === line.quantity,
+              ) &&
+              input.review ===
+                checkoutReview(run, previous.customerName, previous, saved),
+            'This confirmation was used for a different order. Check your orders before starting a new one.',
+            'CONFLICT',
+          );
           return previous;
         }
         ensure(
@@ -1146,6 +1292,13 @@ export function operations(db: s.Database, actor: Actor) {
           'Ordering has closed for this market run',
           'CONFLICT',
         );
+        // Take locks in the same order as profile.save. Read the current name,
+        // since it may have changed since the request session was resolved.
+        const [recipient] = await tx
+          .select({ name: s.user.name })
+          .from(s.user)
+          .where(eq(s.user.id, actor.id))
+          .for('share');
         const [profile] = await tx
           .select()
           .from(s.customerProfiles)
@@ -1155,7 +1308,8 @@ export function operations(db: s.Database, actor: Actor) {
               s.customerProfiles,
               eq(s.customerProfiles.userId, actor.id),
             ),
-          );
+          )
+          .for('share');
         ensure(
           profile &&
             profile.street.length >= 3 &&
@@ -1227,6 +1381,13 @@ export function operations(db: s.Database, actor: Actor) {
             priceCents: row.inventory.priceCents,
           };
         });
+        ensure(
+          recipient &&
+            input.review ===
+              checkoutReview(run, recipient.name, profile, lines),
+          'Prices or delivery details changed. Review the updated order before confirming.',
+          'PRECONDITION_FAILED',
+        );
         ensure(total <= 100_000_000, 'Order total is too large');
         const [order] = await tx
           .insert(s.orders)
@@ -1235,7 +1396,7 @@ export function operations(db: s.Database, actor: Actor) {
               customerId: actor.id,
               runId: run.id,
               requestId: input.requestId,
-              customerName: actor.name,
+              customerName: recipient.name,
               phone: profile.phone,
               address: profile.address,
               googlePlaceId: profile.googlePlaceId,
@@ -1304,9 +1465,7 @@ export function operations(db: s.Database, actor: Actor) {
           .for('update');
         if (order!.status === 'cancelled') return order!;
         ensure(
-          ['placed', 'claimed'].includes(order!.status) &&
-            run.status === 'scheduled' &&
-            run.cutoffAt > (await clock(tx)),
+          canCancelOrder(order!, run, await clock(tx)),
           'Orders can only be cancelled before the cutoff',
           'CONFLICT',
         );

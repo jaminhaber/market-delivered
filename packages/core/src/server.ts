@@ -8,9 +8,15 @@ import { networks, type Database } from '@market/db';
 import { appRouter } from './router.js';
 import type { ImagesConfig } from './assets.js';
 import { createAuth } from './auth.js';
-import { permissions, resolveNetwork, networkEmailConfig } from './networks.js';
+import {
+  permissions,
+  resolveNetwork,
+  networkEmailConfig,
+  networkMailIdentity,
+} from './networks.js';
 import { registerJobs } from './jobs.js';
 import { webOrigins } from './origins.js';
+import { createStorefrontCredentials } from './storefront-credentials.js';
 import { createHttpServer, forwardAuth, RPC_BATCH_LIMIT } from './http.js';
 import { cachedRead } from './read-cache.js';
 import { registerAdminRoutes } from './admin-routes.js';
@@ -25,6 +31,7 @@ import {
 export type ServerConfig = {
   secret: string;
   adminSecret: string;
+  storefrontEncryptionSecret: string;
   adminOrigin: string;
   production?: boolean;
   resendKey?: string;
@@ -46,7 +53,11 @@ export async function createServer(
   config: ServerConfig,
   registerAssistantRoutes: AssistantRouteRegistrar,
 ) {
-  const server = createHttpServer(db);
+  const credentials = createStorefrontCredentials(
+    db,
+    config.storefrontEncryptionSecret,
+  );
+  const server = createHttpServer(db, credentials.resolve);
   const frontendOrigins = cachedRead(
     async () =>
       db
@@ -139,16 +150,16 @@ export async function createServer(
           code: 'FORBIDDEN',
           message: 'Origin not allowed',
         });
-      const email = await networkEmailConfig(db, network.id, config);
       const auth = createAuth(db, {
         ...config,
-        ...email,
+        ...networkMailIdentity(network),
+        networkId: network.id,
         baseURL: network.frontendOrigin,
         webOrigin: network.frontendOrigin,
         surface: 'business',
         cookiePrefix: `md-business-${network.id}`,
       });
-      return { network, auth, email };
+      return { network, auth };
     }
     server.route({
       method: ['GET', 'POST'],
@@ -164,7 +175,7 @@ export async function createServer(
         router: appRouter,
         maxBatchSize: RPC_BATCH_LIMIT,
         createContext: async ({ req }: { req: FastifyRequest }) => {
-          const { network, auth, email } = await requestAuth(req.headers);
+          const { network, auth } = await requestAuth(req.headers);
           const current = await auth.api.getSession({
             headers: fromNodeHeaders(req.headers),
           });
@@ -176,8 +187,7 @@ export async function createServer(
             network,
             googleMapsKey: config.googleMapsKey,
             images: config.images,
-            email,
-            oauthOrigin: config.adminOrigin,
+            invitationEmail: () => networkEmailConfig(db, network.id, config),
             actor:
               current && access
                 ? {
@@ -199,6 +209,8 @@ export async function createServer(
       await registerAdminRoutes(admin, db, {
         secret: config.adminSecret,
         networkSecret: config.secret,
+        storefrontEncryptionSecret: config.storefrontEncryptionSecret,
+        credentials,
         baseURL: config.adminOrigin,
         webOrigin: config.adminOrigin,
         production: config.production,

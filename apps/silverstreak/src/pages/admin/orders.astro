@@ -10,7 +10,7 @@ const admin = await adminRequest(Astro);
 if (admin.response) return admin.response;
 const { authorized } = admin;
 let error = admin.error;
-let orders: Awaited<ReturnType<AdminApi['orders']['list']['query']>> = [];
+let orders: Awaited<ReturnType<AdminApi['admin']['orders']['query']>> = [];
 let drivers: Awaited<ReturnType<AdminApi['admin']['drivers']['query']>> = [];
 let markets: Awaited<ReturnType<AdminApi['markets']['list']['query']>> = [];
 const includeCancelled = Astro.url.searchParams.get('includeCancelled') === '1';
@@ -34,8 +34,7 @@ try {
       return Astro.redirect(next.pathname + next.search, 303);
     }
     [orders, drivers, markets] = await Promise.all([
-      api.orders.list.query({
-        scope: 'network',
+      api.admin.orders.query({
         limit: 50,
         offset,
         statuses: includeCancelled ? [] : nonCancelledOrderStatuses,
@@ -79,15 +78,18 @@ try {
               {drivers
                 .filter(
                   (driver) =>
-                    driver.profile.status === 'approved' ||
-                    driver.profile.userId === order.driverId,
+                    driver.ready || driver.profile.userId === order.driverId,
                 )
                 .map((driver) => (
                   <option
                     value={driver.profile.userId}
+                    disabled={!driver.ready}
                     selected={driver.profile.userId === order.driverId}
                   >
-                    {driver.name} · {driver.profile.status}
+                    {driver.name} ·{' '}
+                    {driver.ready
+                      ? driver.profile.status
+                      : 'Needs review or profile setup'}
                   </option>
                 ))}
             </select>

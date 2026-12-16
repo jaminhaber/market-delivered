@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import type { Database } from '@market/db';
 import { createHttpServer, logRequestPath } from '@market/core/http';
+import { signVisitor, visitorHeader } from '@market/core/proxy-identity';
 import { CLIENT_IP_HEADER } from '@market/core/client-ip';
 
 test('request logs redact reset credentials across auth surfaces and URL encodings', () => {
@@ -146,6 +147,100 @@ test('readiness shares concurrent checks and briefly caches successful and faile
     expect(reads).toBe(2);
   } finally {
     Date.now = realNow;
+    await server.close();
+  }
+});
+
+test('only signed, fresh, tenant-specific proxy requests receive individual visitor budgets', async () => {
+  const secret = 'local-only-visitor-key-for-test-proxy-12345';
+  const environment = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  const shop = '00000000-0000-4000-8000-000000000001';
+  const other = '00000000-0000-4000-8000-000000000002';
+  let lookups = 0;
+  const server = createHttpServer({} as Database, async (id) => {
+    lookups++;
+    return id === shop ? [secret] : [];
+  });
+  if (environment === undefined) delete process.env.NODE_ENV;
+  else process.env.NODE_ENV = environment;
+  server.log.level = 'silent';
+  const path = '/api/auth/sign-in/email';
+  const otherPaths = [
+    '/admin/auth/sign-in/email',
+    '/networks/' + other + '/oauth/auth/sign-in/email',
+    '/api/public/networks/' + other + '/inventory',
+  ];
+  for (const url of [path, ...otherPaths])
+    server.post(url, async (req) => ({ ip: req.headers[CLIENT_IP_HEADER] }));
+  const probe = async (proof: string, tenant = shop) =>
+    (
+      await server.inject({
+        method: 'POST',
+        url: path,
+        remoteAddress: '198.51.100.9',
+        headers: { [visitorHeader]: proof, 'x-network-id': tenant },
+      })
+    ).json().ip;
+  try {
+    for (const url of otherPaths) {
+      const response = await server.inject({
+        method: 'POST',
+        url,
+        remoteAddress: '198.51.100.9',
+        headers: {
+          [visitorHeader]: signVisitor(secret, shop, 'POST', url, '192.0.2.11'),
+          'x-network-id': shop,
+        },
+      });
+      expect(response.json().ip).toBe('198.51.100.9');
+    }
+    expect(await probe('malformed')).toBe('198.51.100.9');
+    expect(
+      await probe(
+        signVisitor(
+          secret,
+          shop,
+          'POST',
+          path,
+          '192.0.2.11',
+          Date.now() - 65000,
+        ),
+      ),
+    ).toBe('198.51.100.9');
+    expect(lookups).toBe(0);
+    const first = signVisitor(secret, shop, 'POST', path, '192.0.2.11');
+    expect(await probe(first)).toBe('192.0.2.11');
+    expect(
+      await probe(signVisitor(secret, shop, 'POST', path, '192.0.2.12')),
+    ).toBe('192.0.2.12');
+    expect(
+      await probe(
+        signVisitor(
+          secret,
+          shop,
+          'POST',
+          '/api/auth/request-password-reset',
+          '192.0.2.11',
+        ),
+      ),
+    ).toBe('198.51.100.9');
+    expect(await probe(first, other)).toBe('198.51.100.9');
+    expect(await probe(first.replace('192.0.2.11', '192.0.2.12'))).toBe(
+      '198.51.100.9',
+    );
+    for (let i = 1; i < 300; i++) await probe(first);
+    const blocked = await server.inject({
+      method: 'POST',
+      url: path,
+      remoteAddress: '198.51.100.9',
+      headers: { [visitorHeader]: first, 'x-network-id': shop },
+    });
+    expect(blocked.statusCode).toBe(429);
+    expect(
+      await probe(signVisitor(secret, shop, 'POST', path, '192.0.2.12')),
+    ).toBe('192.0.2.12');
+  } finally {
     await server.close();
   }
 });

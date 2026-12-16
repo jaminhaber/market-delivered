@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import {
+  NetworkJobError,
   runMarketRunsJob,
   runCloseMarketsJob,
   type Database,
@@ -33,8 +34,20 @@ export function registerJobs(
         )
       )
         return reply.code(401).send({ error: 'Unauthorized' });
-      const result = await run(db, 'cron');
-      server.log.info({ job, ...result }, 'Scheduled job finished');
-      return result;
+      try {
+        const result = await run(db, 'cron');
+        server.log.info({ job, ...result }, 'Scheduled job finished');
+        return result;
+      } catch (error) {
+        if (!(error instanceof NetworkJobError)) throw error;
+        const { failedNetworkIds, skippedNetworkIds } = error;
+        server.log.error(
+          { job, err: error, failedNetworkIds, skippedNetworkIds },
+          'Scheduled job failed',
+        );
+        return reply
+          .code(500)
+          .send({ status: 'failed', failedNetworkIds, skippedNetworkIds });
+      }
     });
 }

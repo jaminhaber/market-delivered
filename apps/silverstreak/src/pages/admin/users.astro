@@ -11,6 +11,7 @@ let error = admin.error;
 let users: Awaited<ReturnType<AdminApi['admin']['users']['query']>> = [];
 let invites: Awaited<ReturnType<AdminApi['admin']['invitations']['query']>> =
   [];
+let emailStatus: { senderConfigured: boolean } | undefined;
 let inviteForm: { email: string; role: string } | undefined;
 const day = (value: string) =>
   new Intl.DateTimeFormat('en-US', {
@@ -43,9 +44,10 @@ if (admin.api) {
     error = messageFor(problem);
   }
   try {
-    [users, invites] = await Promise.all([
+    [users, invites, emailStatus] = await Promise.all([
       api.admin.users.query(),
       api.admin.invitations.query(),
+      api.admin.emailStatus.query(),
     ]);
   } catch (problem) {
     error ||= messageFor(problem);
@@ -60,6 +62,12 @@ if (admin.api) {
   {Astro.url.searchParams.has('invitationSent') && (
     <p class="shop-notice" role="status">
       Invitation email sent.
+    </p>
+  )}
+  {emailStatus && !emailStatus.senderConfigured && (
+    <p class="shop-notice" role="alert">
+      Invitation and account emails need a Silverstreak sender. Ask a platform
+      administrator to configure a verified address.
     </p>
   )}
   <details class="admin-record" open={!!inviteForm}>

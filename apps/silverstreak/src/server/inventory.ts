@@ -1,15 +1,20 @@
 import type { PublicInventory } from '@market/api/router';
-import { marketConfig } from './market';
+import { marketConfig, visitorHeaders, type Context } from './market';
 
-export async function inventoryResponse() {
+export async function inventoryResponse(context: Context) {
   try {
     const { origin, networkId } = marketConfig();
     // Never forward browser cookies or a caller's network selector to
     // this shared public response.
-    const response = await fetch(
-      `${origin}/api/public/networks/${encodeURIComponent(networkId)}/inventory`,
-      { signal: AbortSignal.timeout(15_000) },
-    );
+    const path =
+      '/api/public/networks/' + encodeURIComponent(networkId) + '/inventory';
+    const response = await fetch(origin + path, {
+      headers: {
+        'x-network-id': networkId,
+        ...visitorHeaders(context, networkId, 'GET', path),
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
     if (!response.ok) throw new Error('Inventory unavailable');
     const headers = new Headers({
       'Content-Type': 'application/json',
@@ -31,8 +36,10 @@ export async function inventoryResponse() {
   }
 }
 
-export async function publicInventory(): Promise<PublicInventory> {
-  const response = await inventoryResponse();
+export async function publicInventory(
+  context: Context,
+): Promise<PublicInventory> {
+  const response = await inventoryResponse(context);
   if (!response.ok) throw new Error((await response.json()).error);
   return response.json();
 }

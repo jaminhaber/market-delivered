@@ -19,7 +19,9 @@ if (!previewEnabled) {
   try {
     const me = await marketApi(Astro).me.query();
     if (!me) return Astro.redirect('/account', 303);
-    approved = me.driver?.status === 'approved';
+    if (me.driver?.status === 'approved' && !me.driver.ready)
+      return Astro.redirect('/account#driver-profile-heading', 303);
+    approved = !!me.driver?.ready;
     if (!approved) {
       Astro.response.status = 403;
       error =

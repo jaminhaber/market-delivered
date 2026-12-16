@@ -12,6 +12,8 @@ export function createEmailSender(config: EmailConfig) {
     url: string,
     message = subject,
   ) {
+    if (config.resendKey && !config.emailFrom)
+      throw new Error('Configure the business sender before sending email.');
     if (!config.resendKey) {
       if (config.production)
         throw new Error('Email delivery is not configured');

@@ -4,7 +4,11 @@ import { and, arrayContains, eq, isNull } from 'drizzle-orm';
 import * as s from '@market/db';
 import { createAuth } from './auth.js';
 import { forwardAuth } from './http.js';
-import { permissions, resolveNetwork } from './networks.js';
+import {
+  permissions,
+  resolveNetwork,
+  networkMailIdentity,
+} from './networks.js';
 import { TRPCError } from '@trpc/server';
 import { OAUTH_BASE_PATH } from './oauth.js';
 import type { ServerConfig } from './server.js';
@@ -27,9 +31,11 @@ export function createOAuth(
     name: string;
     slug: string;
     frontendOrigin: string | null;
+    emailFrom?: string | null;
+    emailReplyTo?: string | null;
   },
 ) {
-  const origin = config.adminOrigin;
+  const origin = network?.frontendOrigin ?? config.adminOrigin;
   if (
     network &&
     (!network.frontendOrigin ||
@@ -59,7 +65,9 @@ export function createOAuth(
     basePath,
     surface: 'oauth',
     cookiePrefix: network ? `md-oauth-${network.id}` : 'md-oauth',
-    appName: 'Market Delivered',
+    ...(network
+      ? networkMailIdentity(network)
+      : { appName: 'Market Delivered' }),
     oauth: {
       resource,
       networkId: network?.id,
@@ -138,6 +146,8 @@ export async function registerOAuthRoutes(
           suffix.startsWith('admin/')
         )
           return reply.code(404).send({ error: 'Not found' });
+        if (suffix === 'brand' && request.method === 'GET' && network)
+          return { name: network.name };
         if (suffix === 'identity' || suffix === 'connections') {
           const current = await auth.api.getSession({
             headers: fromNodeHeaders(request.headers),

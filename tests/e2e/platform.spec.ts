@@ -11,6 +11,9 @@ import { and, eq } from 'drizzle-orm';
 import {
   createDatabase,
   invitations,
+  backgroundJobRuns,
+  storefrontCredentials,
+  auditEvents,
   userRoles,
   networkMemberships,
   networks,
@@ -83,12 +86,16 @@ async function mcp(
     data: { jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) },
   });
 }
-async function invitation(email: string, networkId = silverId) {
+async function invitation(
+  email: string,
+  networkId = silverId,
+  role = 'customer',
+) {
   const token = randomBytes(32).toString('hex');
   await db.insert(invitations).values({
     networkId,
     email,
-    role: 'customer',
+    role,
     tokenHash: createHash('sha256').update(token).digest('hex'),
     expiresAt: new Date(Date.now() + 86400000),
   });
@@ -113,7 +120,10 @@ test('public and administrator APIs expose different routers and require explici
   try {
     expect((await query(publicApi, 'me', undefined, false)).status()).toBe(400);
     for (const path of [
+      'support',
       'networks.list',
+      'storefronts.list',
+      'storefronts.change',
       'networks.create',
       'networks.update',
       'tokens.list',
@@ -282,7 +292,7 @@ test('network statistics are global-only and count each network independently', 
   }
 });
 
-test('only global administrators can update a network slug', async () => {
+test('only global administrators can update the network slug, origins or mail routing', async () => {
   const [network] = await db
     .insert(networks)
     .values({ name: 'Slug permissions', slug: 'slug-' + randomUUID() })
@@ -297,6 +307,16 @@ test('only global administrators can update a network slug', async () => {
   await expect(
     local.update({ slug: newSlug, name: 'Unauthorized rename' }),
   ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  for (const settings of [
+    { frontendOrigin: 'https://changed.example.test' },
+    { emailKey: 'another-provider' },
+    { emailFrom: 'other@example.test' },
+    { emailReplyTo: 'reply@example.test' },
+    { supportEmail: 'support@example.test' },
+  ])
+    await expect(local.update(settings)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
   expect(await local.get()).toMatchObject({
     slug: network!.slug,
     name: 'Slug permissions',
@@ -384,7 +404,400 @@ test('Silverstreak forwards a fixed context and keeps business cookies separate 
   }
 });
 
-test('administrator dashboard has no retired network or business controls', async ({
+test('storefront credentials are issued once, isolated per network and revocable', async () => {
+  const { createStorefrontCredentials } =
+    await import('@market/core/storefront-credentials');
+  const { createHttpServer } = await import('@market/core/http');
+  const { signVisitor, visitorHeader } =
+    await import('@market/core/proxy-identity');
+  const { CLIENT_IP_HEADER } = await import('@market/core/client-ip');
+  const master = 'only-for-tests-independent-platform-key-0123456789';
+  const credentials = createStorefrontCredentials(db, master);
+  const server = createHttpServer(db, credentials.resolve);
+  server.log.level = 'silent';
+  const path = '/api/auth/sign-in/email';
+  server.post(path, async (request) => ({
+    ip: request.headers[CLIENT_IP_HEADER],
+  }));
+  const visitor = '192.0.2.101',
+    direct = '198.51.100.2';
+  const probe = async (id: string, secret: string) =>
+    (
+      await server.inject({
+        method: 'POST',
+        url: path,
+        remoteAddress: direct,
+        headers: {
+          'x-network-id': id,
+          [visitorHeader]: signVisitor(secret, id, 'POST', path, visitor),
+        },
+      })
+    ).json().ip;
+  const created = await mutation(admin, 'networks.create', {
+    name: 'Proxy test',
+    slug: 'proxy-' + randomUUID(),
+  });
+  const networkId = (await created.json()).result.data.id as string;
+  const read = async () =>
+    (await (await query(admin, 'storefronts.list')).json()).result.data.find(
+      (r: { id: string }) => r.id === networkId,
+    );
+  const change = async (action: string, revision: string | null) =>
+    mutation(admin, 'storefronts.change', { action, networkId, revision });
+  const pending = await read();
+  expect(pending.status).toBe('pending');
+  expect(pending).not.toHaveProperty('secretEncrypted');
+  const anonymous = await requests.newContext({ baseURL: adminOrigin });
+  try {
+    expect((await query(anonymous, 'storefronts.list')).status()).toBe(401);
+    expect(
+      (
+        await mutation(anonymous, 'storefronts.change', {
+          networkId,
+          action: 'reveal',
+          revision: pending.revision,
+        })
+      ).status(),
+    ).toBe(401);
+    const formerAdmin = await bootstrapGlobalAdmin(
+      db,
+      `former-${randomUUID()}@example.test`,
+      password,
+    );
+    const login = await anonymous.post('/admin/auth/sign-in/email', {
+      headers: { Origin: adminOrigin },
+      data: { email: formerAdmin.email, password },
+    });
+    expect(login.status()).toBe(200);
+    await db
+      .insert(networkMemberships)
+      .values({ userId: formerAdmin.id, networkId, role: 'network_admin' });
+    await db.delete(userRoles).where(eq(userRoles.userId, formerAdmin.id));
+    expect((await query(anonymous, 'storefronts.list')).status()).toBe(403);
+    expect(
+      (
+        await mutation(anonymous, 'storefronts.change', {
+          networkId,
+          action: 'reveal',
+          revision: pending.revision,
+        })
+      ).status(),
+    ).toBe(403);
+    const attempts = await Promise.all([
+      change('reveal', pending.revision),
+      change('reveal', pending.revision),
+    ]);
+    expect(attempts.map((r) => r.status()).sort()).toEqual([200, 409]);
+    const response = attempts.find((r) => r.status() === 200)!;
+    expect(response.headers()['cache-control']).toContain('no-store');
+    const first = (await response.json()).result.data.secret;
+    expect(first).toMatch(/^[a-f0-9]{64}$/);
+    const active = await read();
+    expect(active.status).toBe('active');
+    expect((await change('reveal', active.revision)).status()).toBe(409);
+    const [stored] = await db
+      .select()
+      .from(storefrontCredentials)
+      .where(eq(storefrontCredentials.networkId, networkId));
+    expect(stored!.secretEncrypted).toBeTruthy();
+    expect(JSON.stringify(stored)).not.toContain(first);
+    for (const view of ['networks.list', 'networks.get', 'storefronts.list']) {
+      const metadata = await query(
+        admin,
+        view,
+        view === 'networks.get' ? { id: networkId } : undefined,
+      );
+      expect(metadata.status()).toBe(200);
+      const body = await metadata.text();
+      expect(body).not.toContain(first);
+      expect(body).not.toContain(stored!.secretEncrypted!);
+    }
+    expect(await probe(networkId, first)).toBe(visitor);
+    expect(await probe(silverId, first)).toBe(direct);
+    expect(await probe(networkId, master)).toBe(direct);
+    expect(
+      await probe(silverId, 'only-for-integration-tests-unique-proxy-secret'),
+    ).toBe(visitor);
+    const rotated = await credentials.change(owner.id, {
+      action: 'rotate',
+      networkId,
+      revision: active.revision,
+    });
+    expect(rotated.secret).not.toBe(first);
+    expect(await probe(networkId, rotated.secret!)).toBe(visitor);
+    expect(await probe(networkId, first)).toBe(visitor);
+    const now = Date.now;
+    try {
+      Date.now = () => now() + 16 * 60_000;
+      expect(await probe(networkId, first)).toBe(direct);
+      expect(await probe(networkId, rotated.secret!)).toBe(visitor);
+    } finally {
+      Date.now = now;
+    }
+    expect((await change('revoke', active.revision)).status()).toBe(409);
+    const revoke = await credentials.change(owner.id, {
+      action: 'revoke',
+      networkId,
+      revision: (await read()).revision,
+    });
+    expect(revoke.secret).toBeNull();
+    expect((await read()).status).toBe('revoked');
+    expect(await probe(networkId, first)).toBe(direct);
+    expect(await probe(networkId, rotated.secret!)).toBe(direct);
+    const history = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.networkId, networkId));
+    expect(history.map((h) => h.action)).toEqual(
+      expect.arrayContaining([
+        'storefront.credential.reveal',
+        'storefront.credential.rotate',
+        'storefront.credential.revoke',
+      ]),
+    );
+    expect(JSON.stringify(history)).not.toContain(first);
+    expect(JSON.stringify(history)).not.toContain(rotated.secret!);
+  } finally {
+    await anonymous.dispose();
+    await server.close();
+  }
+});
+
+test('a global administrator can generate a legacy storefront secret, copy it once, rotate and revoke', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 750 });
+  const name = 'Legacy ' + randomUUID().slice(0, 8);
+  const [legacy] = await db
+    .insert(networks)
+    .values({ name, slug: 'legacy-' + randomUUID() })
+    .returning();
+  await page.goto('/');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const row = page.getByRole('row').filter({ hasText: name });
+  const actions = row.getByRole('button', { name: 'Actions for ' + name });
+  await expect(row).toContainText('Not set');
+  const dialog = page.getByRole('dialog');
+  const issue = async (action: string) => {
+    await actions.click();
+    await row.getByRole('button', { name: action }).click();
+    await dialog.getByRole('button', { name: action }).click();
+  };
+  await issue('Generate secret');
+  await expect(dialog.getByLabel('Network ID')).toHaveValue(legacy!.id);
+  const field = dialog.getByLabel('STOREFRONT_PROXY_SECRET');
+  await expect(field).toHaveValue(/^[a-f0-9]{64}$/);
+  expect(
+    await dialog.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth,
+    ),
+  ).toBe(true);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  const first = await field.inputValue();
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (value: string) => {
+          if (value !== document.querySelector('textarea')?.value)
+            throw new Error('Wrong credential');
+        },
+      },
+    }),
+  );
+  await dialog.getByRole('button', { name: 'Copy secret' }).click();
+  await expect(dialog.getByRole('status')).toContainText('Secret copied');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(field).toHaveCount(0);
+  await page.reload();
+  await expect(row).toContainText('Issued');
+  await actions.click();
+  await expect(
+    row.getByRole('button', { name: 'Rotate secret' }),
+  ).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Reveal once' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await issue('Rotate secret');
+  await expect(field).toHaveValue(/^[a-f0-9]{64}$/);
+  expect(await field.inputValue()).not.toBe(first);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(row).toContainText('Previous secret expires');
+  await issue('Revoke');
+  await expect(dialog.getByRole('status')).toContainText('revoked');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(row).toContainText('Revoked');
+  await actions.click();
+  await expect(
+    row.getByRole('button', { name: 'Generate secret' }),
+  ).toBeVisible();
+});
+
+test('network table supports search, statistics, creation and editing', async ({
+  page,
+}) => {
+  const name = 'Valley ' + randomUUID().slice(0, 8);
+  const slug = name.toLowerCase().replace(' ', '-');
+  const origin = 'https://' + slug + '.example';
+  await page.goto('/');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const table = page.getByRole('table', { name: 'Networks', exact: true });
+  const search = page.getByRole('searchbox', { name: 'Search networks' });
+  await search.fill(slug);
+  await expect(table).toContainText('No matching networks.');
+  await page.getByRole('button', { name: 'Add network' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Network name').fill(name);
+  await expect(dialog.getByLabel('Slug')).toHaveValue(slug);
+  await dialog.getByLabel('Storefront URL').fill(origin + '/shop');
+  await dialog.getByRole('button', { name: 'Add network' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('without a path');
+  await dialog.getByLabel('Storefront URL').fill(origin);
+  await dialog.getByRole('button', { name: 'Add network' }).click();
+  const row = table
+    .getByRole('row')
+    .filter({ has: page.getByRole('rowheader', { name }) });
+  await expect(row).toContainText('Ready to reveal');
+  await expect(row.getByRole('link')).toHaveAttribute('href', origin);
+  await search.fill(slug);
+  await expect(table.getByRole('row')).toHaveCount(2);
+  const actions = row.getByRole('button', { name: 'Actions for ' + name });
+  await actions.focus();
+  await page.keyboard.press('Enter');
+  await expect(row.getByRole('button', { name: 'Edit network' })).toBeFocused();
+  await expect(row.getByRole('button', { name: 'Reveal once' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(actions).toBeFocused();
+  await actions.click();
+  await row.getByRole('button', { name: 'View statistics' }).click();
+  const details = page.getByRole('region', { name: 'Statistics for ' + name });
+  await expect(details).toContainText('All networks');
+  await expect(details.getByRole('row', { name: /Order value/ })).toContainText(
+    '$0.00',
+  );
+  for (const width of [700, 375, 320]) {
+    await page.setViewportSize({ width, height: 750 });
+    await expect(row.getByRole('cell')).toHaveCount(width === 700 ? 4 : 2);
+    await expect(details).toBeVisible();
+    expect(
+      await row.getByRole('rowheader').evaluate((cell) => cell.clientWidth),
+    ).toBeGreaterThan(110);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  }
+  await details.getByRole('button', { name: 'Close statistics' }).click();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await actions.click();
+  await row.getByRole('button', { name: 'Edit network' }).click();
+  const id = await dialog.getByLabel('Network ID').inputValue();
+  await dialog.getByLabel('Network name').fill(name + ' Market');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(row).toContainText(name + ' Market');
+  await page.reload();
+  await search.fill(id);
+  await expect(row).toContainText(name + ' Market');
+  await expect(table.getByRole('row')).toHaveCount(2);
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (value: string) => {
+          document.body.dataset.copied = value;
+        },
+      },
+    }),
+  );
+  await actions.click();
+  await row.getByRole('button', { name: 'Copy network ID' }).click();
+  await expect(row.getByRole('status')).toContainText('ID copied');
+  await expect(page.locator('body')).toHaveAttribute('data-copied', id);
+  await actions.click();
+  await row.getByRole('button', { name: 'Reveal once' }).click();
+  await dialog.getByRole('button', { name: 'Reveal once' }).click();
+  await expect(dialog.getByLabel('STOREFRONT_PROXY_SECRET')).toHaveValue(
+    /^[a-f0-9]{64}$/,
+  );
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(row).toContainText('Issued');
+});
+
+test('the network editor manages just the sender and preserves other addresses', async ({
+  page,
+}) => {
+  const name = 'Orchard ' + randomUUID().slice(0, 8);
+  await page.goto('/');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Add network' }).click();
+  const dialog = page.getByRole('dialog');
+  const sender = dialog.getByLabel('Sender email');
+  const save = dialog.getByRole('button', { name: 'Save changes' });
+  const edit = async () => {
+    await page.getByRole('button', { name: 'Actions for ' + name }).click();
+    await page.getByRole('button', { name: 'Edit network' }).click();
+  };
+  await dialog.getByLabel('Network name').fill(name);
+  await expect(dialog.locator('input[type="email"]')).toHaveCount(1);
+  await sender.fill('invalid');
+  await dialog.getByRole('button', { name: 'Add network' }).click();
+  await expect(sender).toBeFocused();
+  await sender.fill('sender@example.test');
+  await dialog.getByRole('button', { name: 'Add network' }).click();
+  await edit();
+  await expect(dialog.locator('input[type="email"]')).toHaveCount(1);
+  await expect(sender).toHaveValue('sender@example.test');
+  await expect(save).toBeDisabled();
+  const id = await dialog.getByLabel('Network ID').inputValue();
+  const otherAddresses = {
+    emailReplyTo: 'replies@example.test',
+    supportEmail: 'legacy@example.test',
+  };
+  await db.update(networks).set(otherAddresses).where(eq(networks.id, id));
+  await sender.fill('orders@example.test');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await edit();
+  await expect(sender).toHaveValue('orders@example.test');
+  const metadata = (
+    await (await query(admin, 'storefronts.list')).json()
+  ).result.data.find((row: { id: string }) => row.id === id);
+  expect(metadata.emailFrom).toBe('orders@example.test');
+  expect(metadata).not.toHaveProperty('emailReplyTo');
+  expect(metadata).not.toHaveProperty('supportEmail');
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await sender.clear();
+  await expect(dialog.getByRole('status')).toContainText('stops invitations');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(await resolveNetwork(db, id)).toMatchObject({
+    name,
+    emailFrom: null,
+    ...otherAddresses,
+  });
+});
+
+test('Silverstreak publishes its own contact address', async ({ page }) => {
+  await page.goto(silverOrigin + '/contact');
+  const address = 'silverstreakproduce@gmail.com';
+  await expect(
+    page.getByRole('link', { name: address, exact: true }),
+  ).toHaveAttribute('href', 'mailto:' + address);
+});
+
+test('administrator dashboard opens on networks and keeps assistant setup separate', async ({
   page,
 }) => {
   await page.goto('/?network=partner&page=operations');
@@ -395,8 +808,11 @@ test('administrator dashboard has no retired network or business controls', asyn
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(
-    page.getByRole('heading', { name: 'Global administration' }),
+    page.getByRole('heading', { name: 'Networks', exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Networks' })).toBeVisible();
+  await expect(page.getByLabel('How do you use it?')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Assistant setup' }).click();
   await expect(page.getByLabel('How do you use it?')).toHaveValue('desktop');
   await expect(
     page.getByRole('button', { name: 'Create global token', exact: true }),
@@ -475,7 +891,7 @@ test('Silverstreak publicly shows inventory and requires sign-in to order', asyn
   ).toBeVisible();
   await expect(page.locator('.hero-image')).toHaveAttribute(
     'src',
-    '/images/silverstreak-oranges.png',
+    '/images/silverstreak-orchard.webp',
   );
   await page.getByRole('link', { name: 'Order now' }).click();
   await expect(page).toHaveURL(silverOrigin + '/order');
@@ -528,9 +944,10 @@ test('Silverstreak publicly shows inventory and requires sign-in to order', asyn
   await expect(page.getByLabel(/network/i)).toHaveCount(0);
   await page.goto(silverOrigin + '/about');
   await expect(
-    page.getByRole('heading', {
-      name: 'Silverstreak Produce is a farmers market and local produce delivery service.',
-    }),
+    page.getByText(
+      'Silverstreak Produce is a farmers market and local produce delivery service.',
+      { exact: true },
+    ),
   ).toBeVisible();
   expect((await page.goto(silverOrigin + '/missing-page'))?.status()).toBe(404);
 });
@@ -545,9 +962,19 @@ test('production configuration requires independent secrets and secure administr
     RESEND_API_KEY: 'configured',
     EMAIL_FROM: 'accounts@example.test',
     CRON_SECRET: 'c'.repeat(40),
+    STOREFRONT_ENCRYPTION_SECRET: 'd'.repeat(40),
     VERCEL: '1',
   };
   expect(() => parseEnvironment(values)).not.toThrow();
+  expect(() =>
+    parseEnvironment({ ...values, STOREFRONT_ENCRYPTION_SECRET: undefined }),
+  ).toThrow();
+  expect(() =>
+    parseEnvironment({
+      ...values,
+      STOREFRONT_ENCRYPTION_SECRET: values.ADMIN_AUTH_SECRET,
+    }),
+  ).toThrow();
   expect(() =>
     parseEnvironment({
       ...values,
@@ -631,43 +1058,75 @@ test('Silverstreak invitation, delivery details, order placement, cancellation, 
     'Your delivery details have been saved.',
   );
   await page.goto(silverOrigin + '/order?market=' + run.id);
-  await page.getByLabel('Quantity for Fresh Silverstreak carrots').fill('2');
+  const increase = page.getByRole('button', {
+    name: 'Increase quantity for Fresh Silverstreak carrots',
+  });
+  await increase.click();
+  await increase.click();
   await page.getByRole('button', { name: 'Review order', exact: true }).click();
+  const receipt = page.getByRole('table', { name: 'Itemized order' });
   await expect(
-    page.getByRole('heading', { name: 'Review your order.' }),
+    receipt.getByRole('row', { name: /Fresh Silverstreak carrots.*2.*\$7.00/ }),
   ).toBeVisible();
-  await expect(page.locator('.review-items')).toContainText(
-    'Fresh Silverstreak carrots',
-  );
-  await expect(page.locator('.review-items')).toContainText(
-    '2 × $3.50 / bunch',
-  );
-  await expect(page.locator('.review-totals')).toContainText(
-    'Produce subtotal$7.00',
-  );
-  await expect(page.locator('.review-totals')).toContainText(
-    'Delivery fee$5.00',
-  );
-  await expect(page.locator('.review-total')).toContainText('$12.00');
+  await expect(
+    receipt.getByRole('row', { name: /Delivery fee.*\$5.00/ }),
+  ).toBeVisible();
+  await expect(
+    receipt.getByRole('row', { name: /Estimated total.*\$12.00/ }),
+  ).toBeVisible();
   await expect(page.locator('.order-review')).toContainText('25 Main Street');
   expect(
     await db.select().from(orders).where(eq(orders.runId, run.id)),
   ).toHaveLength(0);
   await page.getByRole('button', { name: 'Edit order', exact: true }).click();
   await expect(
-    page.getByLabel('Quantity for Fresh Silverstreak carrots'),
+    page.getByRole('spinbutton', {
+      name: 'Quantity for Fresh Silverstreak carrots',
+    }),
   ).toHaveValue('2');
   await page.getByRole('button', { name: 'Review order', exact: true }).click();
-  await page
-    .getByRole('button', { name: 'Confirm and place order', exact: true })
-    .click();
-  await expect(page).toHaveURL(silverOrigin + '/orders?placed=1');
-  await expect(page.getByRole('status')).toHaveText(
-    'Your order is placed. We’ll take it from here.',
+  const confirm = page.getByRole('button', {
+    name: 'Confirm and place order',
+    exact: true,
+  });
+  await ops.saveInventory({
+    runId: run.id,
+    produceId: produce.id,
+    priceCents: 600,
+    quantity: 2,
+    active: true,
+    repeat: false,
+  });
+  await confirm.click();
+  await expect(page.getByRole('alert')).toContainText(
+    'Prices or delivery details changed',
   );
+  await expect(receipt).toContainText('$17.00');
+  expect(
+    await db.select().from(orders).where(eq(orders.runId, run.id)),
+  ).toHaveLength(0);
+  const retry = await page.locator('.order-review').evaluate((form) => {
+    const payload: Record<string, string> = {};
+    new FormData(form as HTMLFormElement).forEach((value, key) => {
+      payload[key] = String(value);
+    });
+    return payload;
+  });
+  await confirm.click();
+  await expect(page).toHaveURL(/\/orders\?placed=[0-9a-f-]+$/);
+  await expect(page.getByRole('status')).toContainText('is placed.');
+  const placedUrl = page.url();
+  const replay = await page.request.post(silverOrigin + '/order', {
+    headers: { Origin: silverOrigin },
+    form: { ...retry, intent: 'place' },
+  });
+  expect(replay.url()).toBe(placedUrl);
+  expect(
+    await db.select().from(orders).where(eq(orders.runId, run.id)),
+  ).toHaveLength(1);
   await page.locator('.order-card > summary').click();
   await expect(
-    page.getByText('Estimated total: $12.00', { exact: true }),
+    page.getByText('Estimated total: $17.00', { exact: true }),
   ).toBeVisible();
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'Cancel order', exact: true }).click();
@@ -718,6 +1177,169 @@ test('Silverstreak invitation, delivery details, order placement, cancellation, 
     form: { intent: 'signout' },
   });
   expect(forged.status()).toBe(403);
+});
+
+test('existing customers add driver access, finish setup and retain suspensions', async ({
+  page,
+}) => {
+  const email = `add-driver-${randomUUID()}@example.test`;
+  const signup = await page.request.post(
+    silverOrigin + '/api/auth/sign-up/email',
+    {
+      headers: {
+        Origin: silverOrigin,
+        'x-invite-token': await invitation(email),
+      },
+      data: { email, password, name: 'New Driver' },
+    },
+  );
+  expect(signup.status()).toBe(200);
+  const { user } = await signup.json();
+  await page.request.post(silverOrigin + '/api/auth/sign-out', {
+    headers: { Origin: silverOrigin },
+    data: {},
+  });
+  const invite = await invitation(email, silverId, 'driver');
+  await page.goto(silverOrigin + '/account?invite=' + invite);
+  await expect(
+    page.getByRole('link', { name: 'Sign in to add access' }),
+  ).toBeVisible();
+  await page.getByLabel('Name', { exact: true }).fill('New Driver');
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.getByRole('status')).toContainText(
+    'Sign in with your existing account',
+  );
+  await page.getByRole('link', { name: 'Forgot password?' }).click();
+  await expect(page.getByLabel('Email', { exact: true })).toHaveValue(email);
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Accept invitation' }).click();
+  await expect(page).toHaveURL(/account#driver-profile-heading/);
+  await page.goto(silverOrigin + '/driver');
+  await expect(
+    page.getByText(/Add your driver phone number and vehicle/),
+  ).toBeVisible();
+  await page.getByLabel('Driver phone').fill('8055550191');
+  await page.getByLabel('Vehicle').fill('Van');
+  await page.getByRole('button', { name: 'Save driver profile' }).click();
+  await expect(page.getByRole('status')).toContainText(
+    'driver profile has been saved',
+  );
+  await page.getByRole('link', { name: 'Open driver dashboard' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'No active trip' }),
+  ).toBeVisible();
+  await db
+    .update(driverProfiles)
+    .set({ status: 'suspended' })
+    .where(
+      and(
+        eq(driverProfiles.userId, user.id),
+        eq(driverProfiles.networkId, silverId),
+      ),
+    );
+  const again = await invitation(email, silverId, 'driver');
+  await page.goto(silverOrigin + '/account?invite=' + again);
+  await page.getByRole('button', { name: 'Accept invitation' }).click();
+  await expect(page.getByRole('alert')).toContainText('administrator review');
+  const [saved] = await db
+    .select()
+    .from(invitations)
+    .where(
+      eq(
+        invitations.tokenHash,
+        createHash('sha256').update(again).digest('hex'),
+      ),
+    );
+  expect(saved!.usedAt).toBeNull();
+  const current = (
+    await (await page.request.get(silverOrigin + '/trpc/me')).json()
+  ).result.data;
+  expect(current.driver.status).toBe('suspended');
+  expect(current.customer).toBeTruthy();
+});
+
+test('password recovery resumes a pending invitation before granting access', async ({
+  page,
+}) => {
+  const email = `recover-${randomUUID()}@example.test`;
+  const person = await bootstrapGlobalAdmin(db, email, password);
+  await db.delete(userRoles).where(eq(userRoles.userId, person.id));
+  const invite = await invitation(email, silverId, 'driver');
+  await page.goto(silverOrigin + '/account?invite=' + invite);
+  await page.getByRole('link', { name: 'Forgot password?' }).click();
+  await page.getByRole('button', { name: 'Send reset link' }).click();
+  await expect(page.getByRole('status')).toContainText(
+    'a password reset link has been sent',
+  );
+  const pending = (
+    await page.context().cookies(silverOrigin + '/account')
+  ).find((cookie) => cookie.name.startsWith('pending-invitation-'))!;
+  expect(pending.httpOnly).toBe(true);
+  expect(pending.path).toBe('/account');
+
+  // Capture a real callback for this browser's resume ID through a local mail
+  // stub. The standalone storefront test server has no email provider.
+  const { createAuth } = await import('@market/core/auth');
+  const auth = createAuth(db, {
+    secret: randomBytes(32).toString('hex'),
+    networkId: silverId,
+    surface: 'business',
+    baseURL: silverOrigin,
+    webOrigin: silverOrigin,
+    appName: 'Silverstreak',
+    emailFrom: 'shop@example.test',
+    resendKey: 'local-stub',
+  });
+  const originalFetch = globalThis.fetch;
+  let link = '';
+  try {
+    globalThis.fetch = async (url, options) => {
+      expect(String(url)).toBe('https://api.resend.com/emails');
+      link = JSON.parse(String(options?.body)).text.split('\n\n')[1];
+      return Response.json({ id: randomUUID() });
+    };
+    const redirectTo =
+      silverOrigin +
+      '/account?resume=' +
+      pending.name.slice('pending-invitation-'.length);
+    const sent = await auth.handler(
+      new Request(silverOrigin + '/api/auth/request-password-reset', {
+        method: 'POST',
+        headers: {
+          origin: silverOrigin,
+          'content-type': 'application/json',
+          'x-invite-token': invite,
+          'x-md-client-ip': '192.0.2.79',
+        },
+        body: JSON.stringify({ email, redirectTo }),
+      }),
+    );
+    expect(sent.status).toBe(200);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  expect(link).not.toContain(invite);
+  await page.goto(link);
+  await page.getByLabel('Password', { exact: true }).fill(password + '!');
+  await page.getByRole('button', { name: 'Reset password' }).click();
+  await expect(page).toHaveURL(silverOrigin + '/account?invite=' + invite);
+  const membership = () =>
+    db
+      .select()
+      .from(networkMemberships)
+      .where(
+        and(
+          eq(networkMemberships.userId, person.id),
+          eq(networkMemberships.networkId, silverId),
+        ),
+      );
+  expect(await membership()).toHaveLength(0);
+  await page.getByRole('button', { name: 'Accept invitation' }).click();
+  await expect(page).toHaveURL(/account#driver-profile-heading/);
+  expect(await membership()).toHaveLength(1);
 });
 
 test('an existing account joins Silverstreak without copying another business’s delivery profile', async ({
@@ -798,7 +1420,8 @@ test('administrator email settings remain encrypted and produce business-specifi
       settings: {
         emailKey: key,
         emailFrom: `accounts-${label}@example.test`,
-        emailReplyTo: `replies-${label}@example.test`,
+        supportEmail: `legacy-${label}@example.test`,
+        emailReplyTo: label === 'b' ? 'replies-b@example.test' : null,
       },
     });
     expect(response.status()).toBe(200);
@@ -828,6 +1451,8 @@ test('administrator email settings remain encrypted and produce business-specifi
     db,
     {
       secret: businessSecret,
+      storefrontEncryptionSecret:
+        'only-for-tests-independent-platform-key-0123456789',
       adminSecret: 'e2e-admin-only-secret-not-for-production-123456789',
       adminOrigin,
       resendKey: 'platform-provider-key',
@@ -838,6 +1463,7 @@ test('administrator email settings remain encrypted and produce business-specifi
   const originalFetch = globalThis.fetch;
   const messages: {
     from: string;
+    subject: string;
     reply_to: string;
     text: string;
     to: string;
@@ -854,26 +1480,89 @@ test('administrator email settings remain encrypted and produce business-specifi
     );
   };
   try {
+    const member = await bootstrapGlobalAdmin(
+      db,
+      `recovery-${randomUUID()}@example.test`,
+      password,
+    );
+    await db.delete(userRoles).where(eq(userRoles.userId, member.id));
     for (const record of records) {
-      const response = await server.inject({
+      const unrelated = await server.inject({
         method: 'POST',
         url: '/api/auth/request-password-reset',
         headers: { origin: record.origin, 'x-network-id': record.id },
         payload: { email, redirectTo: record.origin + '/account' },
       });
+      expect(unrelated.statusCode).toBe(200);
+      expect(messages.some((message) => message.to === email)).toBe(false);
+      await db.insert(networkMemberships).values({
+        networkId: record.id,
+        userId: member.id,
+        role: 'network_admin',
+      });
+      const response = await server.inject({
+        method: 'POST',
+        url: '/api/auth/request-password-reset',
+        headers: { origin: record.origin, 'x-network-id': record.id },
+        payload: {
+          email: member.email,
+          redirectTo: record.origin + '/account',
+        },
+      });
       expect(response.statusCode, response.body).toBe(200);
       const link = new URL(messages.at(-1)!.text.split('\n\n')[1]!);
       expect(link.origin).toBe(record.origin);
       expect(link.searchParams.has('network')).toBe(false);
-      expect(keys.at(-1)).toBe('Bearer ' + record.key);
+      expect(keys.at(-1)).toBe('Bearer platform-provider-key');
+      expect(response.json()).toEqual(unrelated.json());
     }
     expect(messages[0]!.from).toContain('accounts-a@example.test');
     expect(messages[1]!.from).toContain('accounts-b@example.test');
-    expect(messages[0]!.reply_to).toBe('replies-a@example.test');
+    expect(messages[0]!.reply_to).toBe('accounts-a@example.test');
     expect(messages[1]!.reply_to).toBe('replies-b@example.test');
+    const first = records[0]!,
+      second = records[1]!;
+    const scoped = '/networks/' + first.id + '/oauth/auth';
+    const assisted = await server.inject({
+      method: 'POST',
+      url: scoped + '/request-password-reset',
+      headers: { origin: first.origin },
+      payload: {
+        email: member.email,
+        redirectTo: first.origin + '/oauth/networks/' + first.id + '/login',
+      },
+    });
+    expect(assisted.statusCode, assisted.body).toBe(200);
+    const tenantMail = messages.at(-1)!;
+    expect(tenantMail.subject).toBe('Reset your Email business a password');
+    expect(tenantMail.from).toContain('accounts-a@example.test');
+    expect(tenantMail.reply_to).toBe('accounts-a@example.test');
+    expect(tenantMail.text).toContain(
+      first.origin + scoped + '/reset-password/',
+    );
+    expect(keys.at(-1)).toBe('Bearer platform-provider-key');
+    const token = new URL(messages[0]!.text.split('\n\n')[1]!).pathname
+      .split('/')
+      .at(-1);
+    for (const [surface, record] of [
+      ['/api/auth', second],
+      [scoped, first],
+      ['/api/auth', first],
+    ] as const) {
+      const result = await server.inject({
+        method: 'POST',
+        url: surface + '/reset-password',
+        headers: { origin: record.origin, 'x-network-id': record.id },
+        payload: { token, newPassword: password + '!' },
+      });
+      expect(result.statusCode, result.body).toBe(
+        surface === '/api/auth' && record === first ? 200 : 400,
+      );
+    }
     const reset = await server.inject({
       method: 'POST',
       url: '/admin/auth/request-password-reset',
+      remoteAddress: '192.0.2.77',
       headers: { origin: adminOrigin },
       payload: { email, redirectTo: adminOrigin + '/' },
     });
@@ -917,6 +1606,7 @@ test('administrator email settings remain encrypted and produce business-specifi
     expect(invitation).not.toHaveProperty('token');
     expect(keys.at(-1)).toBe('Bearer ' + record!.key);
     expect(messages.at(-1)!.to).toBe(inviteRequest.payload.email);
+    expect(messages.at(-1)!.reply_to).toBe('accounts-a@example.test');
     const link = new URL(messages.at(-1)!.text.split('\n\n')[1]!);
     expect(link.origin).toBe(record!.origin);
     expect(link.pathname).toBe('/account');
@@ -931,6 +1621,47 @@ test('administrator email settings remain encrypted and produce business-specifi
         .digest('hex'),
       revokedAt: null,
     });
+
+    const pending = await bootstrapGlobalAdmin(
+      db,
+      inviteRequest.payload.email,
+      password,
+    );
+    await db.delete(userRoles).where(eq(userRoles.userId, pending.id));
+    const pendingReset = {
+      method: 'POST' as const,
+      url: '/api/auth/request-password-reset',
+      remoteAddress: '192.0.2.78',
+      headers,
+      payload: {
+        email: pending.email,
+        redirectTo: record!.origin + '/account',
+      },
+    };
+    const beforeReset = messages.length;
+    expect((await server.inject(pendingReset)).statusCode).toBe(200);
+    expect(messages).toHaveLength(beforeReset);
+    const withInvite = await server.inject({
+      ...pendingReset,
+      headers: {
+        ...headers,
+        'x-invite-token': link.searchParams.get('invite')!,
+      },
+    });
+    expect(withInvite.statusCode, withInvite.body).toBe(200);
+    expect(messages).toHaveLength(beforeReset + 1);
+    expect(keys.at(-1)).toBe('Bearer platform-provider-key');
+    await db
+      .update(networks)
+      .set({ emailFrom: null })
+      .where(eq(networks.id, second.id));
+    const unconfigured = await server.inject({
+      ...pendingReset,
+      headers: { origin: second.origin, 'x-network-id': second.id },
+      payload: { email: member.email, redirectTo: second.origin + '/account' },
+    });
+    expect(unconfigured.statusCode).toBe(503);
+    expect(messages).toHaveLength(beforeReset + 1);
 
     failEmail = true;
     const failedEmail = `invite-failed-${randomUUID()}@example.test`;
@@ -1393,6 +2124,13 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
         exact: true,
       }),
     ).toBeVisible();
+    await db.insert(backgroundJobRuns).values({
+      networkId: silverId,
+      name: 'Legacy empty job',
+      source: 'cli',
+      status: 'succeeded',
+      startedAt: new Date(),
+    });
     await page.getByLabel('Include empty runs').check();
     await expect.poll(() => historyRows.count()).toBeGreaterThan(usefulCount);
     await expect(historyRows.first().locator('td').nth(2)).toHaveText('0');
@@ -1416,11 +2154,11 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     ).toBeVisible();
     await expect(
       page.getByRole('link', {
-        name: 'Manage assistant connections in Market Delivered',
+        name: 'Manage Silverstreak assistant connections',
       }),
     ).toHaveAttribute(
       'href',
-      adminOrigin + `/oauth/networks/${silverId}/connect`,
+      silverOrigin + `/oauth/networks/${silverId}/connect`,
     );
     await expect(providerChoice.locator('option')).toHaveCount(2);
     await db
@@ -1890,13 +2628,14 @@ test('Silverstreak MCP binds grants to its network across proxying, role changes
     expect(metadata.status(), await metadata.text()).toBe(200);
     expect(await metadata.json()).toMatchObject({
       resource,
-      authorization_servers: [adminOrigin + authPath],
+      authorization_servers: [silverOrigin + authPath],
     });
     const discovery = await client.get(
-      `/.well-known/oauth-authorization-server/networks/${silverId}/oauth/auth`,
+      silverOrigin +
+        `/.well-known/oauth-authorization-server/networks/${silverId}/oauth/auth`,
     );
     expect(discovery.status()).toBe(200);
-    expect((await discovery.json()).issuer).toBe(adminOrigin + authPath);
+    expect((await discovery.json()).issuer).toBe(silverOrigin + authPath);
     const catalog = await mcp(
       shop,
       grant.token,
@@ -2103,7 +2842,7 @@ test('Silverstreak MCP binds grants to its network across proxying, role changes
       ).status(),
     ).toBe(403);
     const login = await client.post(authPath + '/sign-in/email', {
-      headers: { Origin: adminOrigin },
+      headers: { Origin: silverOrigin },
       data: { email: operator.email, password },
     });
     expect(login.status()).toBe(403);
@@ -2131,7 +2870,7 @@ test('Silverstreak OAuth browser consent and disconnect remain separate from the
     const registration = await client.post(authPath + '/oauth2/register', {
       data: {
         client_name: 'Silverstreak browser assistant',
-        redirect_uris: [adminOrigin + pagePath + '/connect'],
+        redirect_uris: [silverOrigin + pagePath + '/connect'],
         token_endpoint_auth_method: 'none',
         application_type: 'native',
         grant_types: ['authorization_code', 'refresh_token'],
@@ -2144,7 +2883,7 @@ test('Silverstreak OAuth browser consent and disconnect remain separate from the
     const verifier = randomBytes(32).toString('base64url');
     const params = new URLSearchParams({
       client_id: clientId,
-      redirect_uri: adminOrigin + pagePath + '/connect',
+      redirect_uri: silverOrigin + pagePath + '/connect',
       response_type: 'code',
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
       code_challenge_method: 'S256',
@@ -2161,7 +2900,12 @@ test('Silverstreak OAuth browser consent and disconnect remain separate from the
         })
       ).status(),
     ).toBe(400);
-    await page.goto(adminOrigin + authPath + '/oauth2/authorize?' + params);
+    await page.goto(silverOrigin + authPath + '/oauth2/authorize?' + params);
+    await expect(page).toHaveTitle(/Silverstreak/);
+    await expect(
+      page.getByRole('heading', { name: 'Sign in to Silverstreak' }),
+    ).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('Market Delivered');
     await page.getByLabel('Email', { exact: true }).fill(operator.email);
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -2183,7 +2927,7 @@ test('Silverstreak OAuth browser consent and disconnect remain separate from the
       form: {
         grant_type: 'authorization_code',
         client_id: clientId,
-        redirect_uri: adminOrigin + pagePath + '/connect',
+        redirect_uri: silverOrigin + pagePath + '/connect',
         code,
         code_verifier: verifier,
       },
@@ -2193,7 +2937,7 @@ test('Silverstreak OAuth browser consent and disconnect remain separate from the
       form: {
         grant_type: 'authorization_code',
         client_id: clientId,
-        redirect_uri: adminOrigin + pagePath + '/connect',
+        redirect_uri: silverOrigin + pagePath + '/connect',
         code,
         code_verifier: verifier,
         resource,
@@ -2219,12 +2963,18 @@ test('Silverstreak OAuth browser consent and disconnect remain separate from the
         exact: true,
       }),
     ).toHaveCount(0);
+    const disconnected = page.waitForResponse(
+      (response) =>
+        response.url() === silverOrigin + authPath + '/connections' &&
+        response.request().method() === 'POST',
+    );
     await page
       .getByRole('button', {
         name: 'Disconnect Silverstreak browser assistant',
         exact: true,
       })
       .click();
+    expect((await disconnected).ok()).toBe(true);
     expect(
       (
         await client.post(silverOrigin + '/api/mcp', {
@@ -2297,7 +3047,6 @@ test('image assets register only completed uploads and isolate produce associati
     db,
     actor,
     images: imagesConfig,
-    oauthOrigin: adminOrigin,
     network: await resolveNetwork(db, silverId),
   };
   const caller = appRouter.createCaller(context);

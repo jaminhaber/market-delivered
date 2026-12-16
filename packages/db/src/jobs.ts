@@ -10,6 +10,49 @@ import type { Database } from './index.js';
 import { backgroundJobRuns } from './market-schema.js';
 import { ensureUpcomingRuns } from './recurrence.js';
 
+export class NetworkJobError extends AggregateError {
+  constructor(
+    readonly failedNetworkIds: string[],
+    readonly skippedNetworkIds: string[],
+    causes: unknown[],
+  ) {
+    super(
+      causes,
+      `Job failed for networks ${failedNetworkIds.join(', ')}. Skipped networks ${skippedNetworkIds.join(', ') || 'none'}.`,
+    );
+  }
+}
+
+// Each tenant runs in its own transaction. Finish the sweep before reporting
+// failures so one misconfigured market cannot starve later tenants.
+async function sweep<T extends { status: 'skipped' | 'succeeded' }>(
+  db: Database,
+  run: (scoped: Database) => Promise<T>,
+) {
+  const all = await db
+    .select({ id: networks.id })
+    .from(networks)
+    .where(isNull(networks.deletedAt))
+    .orderBy(networks.createdAt, networks.id);
+  const results: T[] = [];
+  const failedNetworkIds: string[] = [];
+  const causes: unknown[] = [];
+  const skippedNetworkIds: string[] = [];
+  for (const { id } of all) {
+    try {
+      const result = await run(networkDatabase(db, id, ''));
+      results.push(result);
+      if (result.status === 'skipped') skippedNetworkIds.push(id);
+    } catch (error) {
+      failedNetworkIds.push(id);
+      causes.push(error);
+    }
+  }
+  if (failedNetworkIds.length)
+    throw new NetworkJobError(failedNetworkIds, skippedNetworkIds, causes);
+  return { results, skippedNetworkIds };
+}
+
 export const MARKET_RUNS_JOB = 'generate-market-runs';
 export async function runMarketRunsJob(
   db: Database,
@@ -18,30 +61,20 @@ export async function runMarketRunsJob(
 ): Promise<{
   id: string | null;
   status: 'skipped' | 'succeeded';
+  skippedNetworkIds?: string[];
   schedulesProcessed: number;
   runsCreated: number;
   impactedEntities: number;
 }> {
   if (!databaseNetworkId(db)) {
-    const all = await db
-      .select()
-      .from(networks)
-      .where(isNull(networks.deletedAt))
-      .orderBy(networks.createdAt, networks.id);
-    const results = [];
-    for (const network of all)
-      results.push(
-        await runMarketRunsJob(
-          networkDatabase(db, network.id, ''),
-          source,
-          asOf,
-        ),
-      );
+    const { results, skippedNetworkIds } = await sweep(db, (scoped) =>
+      runMarketRunsJob(scoped, source, asOf),
+    );
     return {
-      id: results.find((result) => result.id)?.id ?? null,
-      status: results.some((result) => result.status === 'succeeded')
-        ? 'succeeded'
-        : 'skipped',
+      id: results.find((r) => r.id)?.id ?? null,
+      status:
+        skippedNetworkIds.length || !results.length ? 'skipped' : 'succeeded',
+      skippedNetworkIds,
       schedulesProcessed: results.reduce((n, r) => n + r.schedulesProcessed, 0),
       runsCreated: results.reduce((n, r) => n + r.runsCreated, 0),
       impactedEntities: results.reduce((n, r) => n + r.impactedEntities, 0),
@@ -54,7 +87,7 @@ export async function runMarketRunsJob(
       const {
         rows: [lock],
       } = await tx.execute<{ acquired: boolean }>(
-        sql`SELECT pg_try_advisory_xact_lock(hashtext(${MARKET_RUNS_JOB})) AS acquired`,
+        sql`SELECT pg_try_advisory_xact_lock(hashtext(${MARKET_RUNS_JOB}),hashtext(${databaseNetworkId(db)!})) AS acquired`,
       );
       if (!lock!.acquired) {
         return {
@@ -115,30 +148,20 @@ export async function runCloseMarketsJob(
 ): Promise<{
   id: string | null;
   status: 'skipped' | 'succeeded';
+  skippedNetworkIds?: string[];
   ordersCancelled: number;
   runsClosed: number;
   impactedEntities: number;
 }> {
   if (!databaseNetworkId(db)) {
-    const all = await db
-      .select()
-      .from(networks)
-      .where(isNull(networks.deletedAt))
-      .orderBy(networks.createdAt, networks.id);
-    const results = [];
-    for (const network of all)
-      results.push(
-        await runCloseMarketsJob(
-          networkDatabase(db, network.id, ''),
-          source,
-          asOf,
-        ),
-      );
+    const { results, skippedNetworkIds } = await sweep(db, (scoped) =>
+      runCloseMarketsJob(scoped, source, asOf),
+    );
     return {
-      id: results.find((result) => result.id)?.id ?? null,
-      status: results.some((result) => result.status === 'succeeded')
-        ? 'succeeded'
-        : 'skipped',
+      id: results.find((r) => r.id)?.id ?? null,
+      status:
+        skippedNetworkIds.length || !results.length ? 'skipped' : 'succeeded',
+      skippedNetworkIds,
       ordersCancelled: results.reduce((n, r) => n + r.ordersCancelled, 0),
       runsClosed: results.reduce((n, r) => n + r.runsClosed, 0),
       impactedEntities: results.reduce((n, r) => n + r.impactedEntities, 0),
@@ -150,7 +173,7 @@ export async function runCloseMarketsJob(
       const {
         rows: [lock],
       } = await tx.execute<{ acquired: boolean }>(
-        sql`SELECT pg_try_advisory_xact_lock(hashtext(${CLOSE_MARKETS_JOB})) AS acquired`,
+        sql`SELECT pg_try_advisory_xact_lock(hashtext(${CLOSE_MARKETS_JOB}),hashtext(${databaseNetworkId(db)!})) AS acquired`,
       );
       if (!lock!.acquired) {
         return {

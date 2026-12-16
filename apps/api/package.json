@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./router": "./src/router.ts"
+    "./router": "./src/router.ts",
+    "./checkout": "./src/checkout.ts",
+    "./proxy-identity": "./src/proxy-identity.ts"
   },
   "scripts": {
     "dev": "tsx watch src/index.mts",

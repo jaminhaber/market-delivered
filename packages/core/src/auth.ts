@@ -34,6 +34,7 @@ export type AuthConfig = {
   appName?: string;
   emailReplyTo?: string;
   production?: boolean;
+  networkId?: string;
   surface?: 'business' | 'admin' | 'oauth';
   cookiePrefix?: string;
   oauth?: McpOAuth;
@@ -44,7 +45,56 @@ export function createAuth(db: Database, config: AuthConfig) {
     /[\r\n]/g,
     ' ',
   );
+  const networkId = config.networkId ?? config.oauth?.networkId;
+  const scope = JSON.stringify([
+    config.surface,
+    networkId,
+    config.baseURL,
+    config.basePath,
+  ]);
+  const resetKey = (identifier: string) =>
+    createHash('sha256').update(scope).update(identifier).digest('hex');
+  async function eligible(
+    person: { id: string; email: string },
+    request?: Request,
+  ) {
+    const access = await permissions(db, person.id, networkId);
+    if (!networkId) return config.surface !== 'admin' || access.globalAdmin;
+    if (config.oauth) return access.networkAdmin;
+    if (access.member) return true;
+    // An existing account may need recovery before accepting its first invitation.
+    const token = request?.headers.get('x-invite-token');
+    if (!token) return false;
+    const [invite] = await db
+      .select({ id: invitations.id })
+      .from(invitations)
+      .where(
+        and(
+          eq(invitations.networkId, networkId),
+          eq(invitations.email, person.email.toLowerCase()),
+          eq(
+            invitations.tokenHash,
+            createHash('sha256').update(token).digest('hex'),
+          ),
+          isNull(invitations.usedAt),
+          isNull(invitations.revokedAt),
+          gt(invitations.expiresAt, new Date()),
+        ),
+      );
+    return !!invite;
+  }
   return betterAuth({
+    verification: {
+      storeIdentifier: {
+        default: 'plain',
+        overrides: {
+          'reset-password:': {
+            hash: async (identifier) => resetKey(identifier),
+          },
+        },
+      },
+    },
+
     appName,
     secret: config.secret,
     advanced: {
@@ -72,13 +122,30 @@ export function createAuth(db: Database, config: AuthConfig) {
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         if (config.oauth) await checkOAuthRequest(ctx, config.oauth);
+        if (
+          networkId &&
+          !config.emailFrom &&
+          (config.production || config.resendKey) &&
+          ['/request-password-reset', '/send-verification-email'].includes(
+            ctx.path,
+          )
+        )
+          throw new APIError('SERVICE_UNAVAILABLE', {
+            message:
+              'Account email is temporarily unavailable. Please contact support.',
+          });
         if (ctx.path !== '/reset-password') return;
         const token = ctx.body?.token || ctx.query?.token;
         if (typeof token !== 'string') return;
         const reset = await ctx.context.internalAdapter.findVerificationValue(
           `reset-password:${token}`,
         );
-        return { context: { context: { passwordResetUserId: reset?.value } } };
+        // The adapter also reads legacy plaintext keys. Never accept an unscoped reset.
+        if (!reset || reset.identifier !== resetKey(`reset-password:${token}`))
+          throw new APIError('BAD_REQUEST', {
+            message: 'Invalid or expired reset link.',
+          });
+        return { context: { context: { passwordResetUserId: reset.value } } };
       }),
       after: createAuthMiddleware(async (ctx) => {
         if (ctx.path === '/sign-up/email') {
@@ -241,15 +308,25 @@ export function createAuth(db: Database, config: AuthConfig) {
       maxPasswordLength: 128,
       requireEmailVerification: !!config.production,
       revokeSessionsOnPasswordReset: true,
-      sendResetPassword: async ({ user, url }) =>
-        sendEmail(user.email, `Reset your ${appName} password`, url),
+      sendResetPassword: async ({ user, url, token }, request) => {
+        if (await eligible(user, request))
+          await sendEmail(user.email, `Reset your ${appName} password`, url);
+        else
+          await db
+            .delete(verification)
+            .where(
+              eq(verification.identifier, resetKey(`reset-password:${token}`)),
+            );
+      },
     },
     emailVerification: {
       sendOnSignUp: false,
       sendOnSignIn: !!config.production,
       autoSignInAfterVerification: true,
-      sendVerificationEmail: async ({ user, url }) =>
-        sendEmail(user.email, `Verify your ${appName} email`, url),
+      sendVerificationEmail: async ({ user, url }, request) => {
+        if (await eligible(user, request))
+          await sendEmail(user.email, `Verify your ${appName} email`, url);
+      },
     },
     session: { expiresIn: 60 * 60 * 24 * 7, updateAge: 60 * 60 * 24 },
     rateLimit: {

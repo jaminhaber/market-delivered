@@ -11,7 +11,10 @@ type AdminRequest = {
 };
 
 export async function adminRequest(
-  context: Pick<AstroGlobal, 'request' | 'url' | 'response' | 'redirect'>,
+  context: Pick<
+    AstroGlobal,
+    'request' | 'url' | 'clientAddress' | 'response' | 'redirect'
+  >,
 ): Promise<AdminRequest> {
   context.response.headers.set('Cache-Control', 'no-store');
   context.response.headers.set('Referrer-Policy', 'same-origin');
