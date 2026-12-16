@@ -404,7 +404,6 @@
     font-weight: 400;
     font-size: clamp(30px, 5vw, 44px);
     text-transform: none;
-    letter-spacing: -0.02em;
   }
   .trip-heading p {
     margin: 6px 0;

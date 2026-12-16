@@ -127,7 +127,14 @@ const deliveryReady =
   customer.phone.length >= 7;
 const slipDetails = selected && {
   marketName: selected.marketName,
-  deliveryWindow: `${dateLabel(selected.deliveryStartAt, selected.timezone)} – ${dateLabel(selected.deliveryEndAt, selected.timezone)}`,
+  deliveryWindow: new Intl.DateTimeFormat('en-US', {
+    timeZone: selected.timezone,
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).formatRange(
+    new Date(selected.deliveryStartAt),
+    new Date(selected.deliveryEndAt),
+  ),
   deliveryAddress:
     me && deliveryReady
       ? {
@@ -151,14 +158,6 @@ const slipDetails = selected && {
 
 <Site title="Order — Silverstreak">
   <section class="shop-page market-page">
-    {!me && (
-      <header class="market-intro">
-        <div class="market-sign-in">
-          <p>Sign in to choose items and place an order.</p>
-          <Button href="/account">Sign in</Button>
-        </div>
-      </header>
-    )}
     {error && !showReviewButton && (
       <p class="shop-notice" role="alert">
         {error}
@@ -327,7 +326,7 @@ const slipDetails = selected && {
                 </section>
               ))}
             </div>
-            {me && (
+            {me ? (
               <aside class="market-sidebar">
                 {selected && slipDetails && (
                   <GrocerySlip
@@ -366,6 +365,11 @@ const slipDetails = selected && {
                   Pay cash on delivery. Your final total reflects the items
                   available at the market.
                 </p>
+              </aside>
+            ) : (
+              <aside class="market-sidebar market-sign-in">
+                <p>Sign in to choose items and place an order.</p>
+                <Button href="/account">Sign in</Button>
               </aside>
             )}
           </form>

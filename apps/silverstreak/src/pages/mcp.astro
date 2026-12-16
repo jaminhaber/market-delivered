@@ -49,8 +49,6 @@ const setup = connection
 
 <Site title="Connect your assistant — Silverstreak">
   <section class="shop-page mcp-page">
-    <p class="small-label">Silverstreak administration</p>
-    <h1>Admin.</h1>
     {error && (
       <p class="shop-notice" role="alert">
         {error}
@@ -60,7 +58,7 @@ const setup = connection
       <>
         <AdminNav />
         <section class="mcp-setup">
-          <h2>Connect your assistant</h2>
+          <h1 class="admin-title">Connect your assistant</h1>
           <p>
             Connect your assistant to Silverstreak. This connection can manage
             only Silverstreak, using your current administrator permissions.

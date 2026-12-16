@@ -6,9 +6,12 @@
 
 :root {
   --paper: var(--page-background);
-  --ink: #292820;
   --brand-green: #337243;
   --brand-green-hover: #285a35;
+  --brand-cream: #ffedce;
+  --brand-brown: #4b2c1e;
+  --ink: var(--brand-brown);
+  --letter-spacing: 0.035em;
   --font-avenir: 'Avenir Next', 'Helvetica Neue', Arial, sans-serif;
   font-family: 'Ratoon Land', 'Helvetica Neue', Arial, sans-serif;
   color: var(--ink);
@@ -30,6 +33,16 @@ body.is-home {
 body {
   margin: 0;
 }
+body,
+h1,
+h2,
+h3,
+button,
+input,
+select,
+textarea {
+  letter-spacing: var(--letter-spacing);
+}
 body:not(.is-home) {
   isolation: isolate;
 }
@@ -42,6 +55,7 @@ input,
 select,
 textarea {
   font-family: inherit;
+  color: var(--brand-brown);
 }
 button,
 a {
@@ -137,7 +151,7 @@ main:focus {
   flex: 1;
   min-height: 100svh;
   overflow: hidden;
-  color: var(--paper);
+  color: var(--brand-cream);
   background: #5b6047;
 }
 .hero-image,
@@ -172,42 +186,40 @@ main:focus {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: clamp(24px, 4vh, 48px);
   padding: 12svh 6vw 4svh;
   text-align: center;
 }
 .hero-content h1 {
   width: min(100%, 1160px);
-}
-.hero-order,
-.hero-nav {
-  font-family: var(--font-avenir);
-  font-weight: 700;
-  text-transform: uppercase;
+  margin-top: auto;
 }
 .hero-order {
-  padding: 0.2em 0.25em;
-  background: var(--brand-green);
-  color: #fff;
-  font-size: clamp(24px, 4.2vw, 64px);
+  padding: 0.3em 0.6em;
+  background: color-mix(in srgb, var(--brand-green) 90%, transparent);
+  font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  font-size: clamp(19px, 3vw, 47px);
+  font-weight: 500;
+  letter-spacing: 0.18em;
   line-height: 1.2;
+  text-transform: uppercase;
 }
 .hero-order:hover {
-  background: var(--brand-green-hover);
-  color: #fff;
+  background: color-mix(in srgb, var(--brand-green-hover) 90%, transparent);
 }
 .hero-nav {
-  margin-top: clamp(24px, 7vh, 90px);
+  margin-top: auto;
   justify-content: center;
+  gap: clamp(28px, 6vw, 64px);
+  font-family: var(--font-avenir);
   font-size: clamp(16px, 2.4vw, 36px);
+  font-weight: 700;
   letter-spacing: 0.15em;
-  color: #fff;
+  text-transform: uppercase;
 }
 h1 {
   font-size: clamp(32px, 4vw, 48px);
   line-height: 1.07;
-  letter-spacing: -0.02em;
   font-weight: 800;
   text-transform: uppercase;
   margin: 0;
@@ -357,6 +369,11 @@ h1 em {
 .shop-page > h1 {
   margin: 0 0 32px;
 }
+.shop-page .admin-title {
+  text-transform: none;
+  line-height: normal;
+}
+.shop-page .admin-title,
 .shop-page h2 {
   font-size: 26px;
   font-weight: 600;
@@ -621,8 +638,7 @@ h1 em {
   text-align: center;
 }
 .market-tabs .market-tab:not([aria-current='page']):hover {
-  background: #7ece8d;
-  color: var(--ink);
+  background: var(--brand-brown);
 }
 .market-tabs .market-tab[aria-current='page'] {
   background: var(--paper);
@@ -654,29 +670,19 @@ h1 em {
 .market-page > :is(.shop-empty, .shop-notice) {
   margin-inline: 4vw;
 }
-.market-page > .market-intro {
-  margin-inline: 4vw;
-}
-.market-intro {
-  display: grid;
-  gap: 20px;
-  margin-bottom: 32px;
-  text-align: center;
-}
-.market-intro h1 {
-  font-size: clamp(28px, 3vw, 40px);
-}
 .market-sign-in {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
+  position: sticky;
+  top: 16px;
+  justify-items: center;
+  padding-block: clamp(16px, 2vw, 32px);
+  text-align: center;
+  text-wrap: balance;
 }
-.market-sign-in p {
-  margin: 0;
+.market-sidebar.market-sign-in p {
+  font-size: clamp(17px, 1.5vw, 22px);
 }
 .market-sign-in .button {
+  padding-inline: 2.5em;
   font-size: 16px;
 }
 .market-catalog {
@@ -941,13 +947,28 @@ h1 em {
   }
 }
 
-@media (max-width: 680px) {
-  .market-catalog {
+@media (max-width: 900px) {
+  .market-catalog:has(.market-review-controls) {
     grid-template-columns: minmax(0, 1fr);
   }
   .market-review-controls {
     inset-inline: 0;
     width: auto;
+  }
+}
+
+@media (max-width: 680px) {
+  .market-catalog {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .market-sign-in {
+    top: auto;
+    bottom: 0;
+    z-index: 5;
+    margin-inline: -4vw;
+    padding: 12px 4vw calc(12px + env(safe-area-inset-bottom));
+    background: var(--paper);
+    border-top: 1px solid var(--ink);
   }
   .market-catalog .market-review-button {
     font-size: 32px;

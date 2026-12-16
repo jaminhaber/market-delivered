@@ -138,12 +138,19 @@ const Title = live ? 'h2' : 'h1';
 
 <style>
   @font-face {
+    font-family: 'Impact Label Reversed';
+    src: url('/fonts/Impact%20Label%20Reversed.ttf') format('truetype');
+    font-display: swap;
+  }
+
+  @font-face {
     font-family: 'Biro Script';
     src: url('/fonts/Biro_Script_reduced.otf') format('opentype');
     font-display: swap;
   }
 
   .grocery-slip {
+    --slip-red: #bf2f0f;
     --slip-rule: #547456;
     position: relative;
     isolation: isolate;
@@ -187,9 +194,15 @@ const Title = live ? 'h2' : 'h1';
   .slip-brand {
     display: grid;
     grid-template-columns: min(23%, 7.5rem) minmax(0, 1fr);
-    align-items: start;
-    gap: 0.75rem;
-    text-align: right;
+    align-items: center;
+    gap: 2cqi;
+    color: var(--slip-red);
+    font-family: 'Impact Label Reversed', monospace;
+    font-size: clamp(14px, 3.6cqi, 24px);
+    line-height: 1.2;
+    letter-spacing: -0.035em;
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
   }
 
   .order-stamp {
@@ -199,23 +212,18 @@ const Title = live ? 'h2' : 'h1';
   }
 
   header .wordmark {
-    margin: 0 0 0.65rem;
-    font-size: min(6.1cqi, 3.1rem);
-    font-weight: 700;
-    letter-spacing: 0.065em;
-    line-height: 0.92;
-    text-transform: uppercase;
-    white-space: nowrap;
+    margin: 0 0 0.12em;
+    font-size: clamp(16px, 6cqi, 40px);
+    font-weight: 400;
+    letter-spacing: -0.035em;
+    line-height: 1;
   }
 
-  header .market-name {
+  header .market-name,
+  header .delivery {
     margin: 0;
-    font-weight: 700;
-  }
-
-  .delivery {
-    margin: 0.35rem 0 0;
-    font-size: 0.9rem;
+    font-size: inherit;
+    line-height: inherit;
   }
 
   .delivery-address {
