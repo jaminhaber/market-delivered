@@ -9,6 +9,7 @@ interface Amount {
 
 interface Props {
   marketName: string;
+  marketAddress: string;
   liveDeliveryFeeCents?: number;
   deliveryWindow: string;
   deliveryAddress?: {
@@ -30,6 +31,7 @@ interface Props {
 
 const {
   marketName,
+  marketAddress,
   liveDeliveryFeeCents,
   deliveryWindow,
   deliveryAddress,
@@ -63,8 +65,11 @@ const Title = live ? 'h2' : 'h1';
       <div>
         <Title class="wordmark">Silverstreak Produce</Title>
         <p class="market-name">{marketName}</p>
-        <p class="delivery">Delivery · {deliveryWindow}</p>
+        {marketAddress && <p class="market-address">{marketAddress}</p>}
       </div>
+      <p class="delivery" style={`--characters: ${deliveryWindow.length + 11}`}>
+        Delivery · {deliveryWindow}
+      </p>
     </div>
     {deliveryAddress && (
       <dl class="delivery-address">
@@ -195,7 +200,7 @@ const Title = live ? 'h2' : 'h1';
     display: grid;
     grid-template-columns: min(23%, 7.5rem) minmax(0, 1fr);
     align-items: center;
-    gap: 2cqi;
+    column-gap: 2cqi;
     color: var(--slip-red);
     font-family: 'Impact Label Reversed', monospace;
     font-size: clamp(14px, 3.6cqi, 24px);
@@ -206,6 +211,7 @@ const Title = live ? 'h2' : 'h1';
   }
 
   .order-stamp {
+    grid-row: span 2;
     display: block;
     width: 100%;
     height: auto;
@@ -219,11 +225,38 @@ const Title = live ? 'h2' : 'h1';
     line-height: 1;
   }
 
-  header .market-name,
-  header .delivery {
+  .slip-brand > div {
+    align-self: end;
+  }
+
+  header .slip-brand p {
     margin: 0;
     font-size: inherit;
     line-height: inherit;
+  }
+
+  .market-address {
+    text-wrap: balance;
+  }
+
+  header .slip-brand .delivery {
+    align-self: start;
+    /* Reserve 0.6em per character in the label font. */
+    --line-width: 75cqi;
+    font-size: min(24px, var(--line-width) / max(22.4, var(--characters) * 0.6));
+    white-space: nowrap;
+  }
+
+  @container (max-width: 380px) {
+    .order-stamp {
+      grid-row: auto;
+    }
+    header .slip-brand .delivery {
+      grid-column: 1 / -1;
+      margin-top: 0.4em;
+      --line-width: 100cqi;
+      text-align: center;
+    }
   }
 
   .delivery-address {

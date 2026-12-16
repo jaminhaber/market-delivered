@@ -127,9 +127,10 @@ const deliveryReady =
   customer.phone.length >= 7;
 const slipDetails = selected && {
   marketName: selected.marketName,
+  marketAddress: selected.marketAddress,
   deliveryWindow: new Intl.DateTimeFormat('en-US', {
     timeZone: selected.timezone,
-    dateStyle: 'medium',
+    dateStyle: 'short',
     timeStyle: 'short',
   }).formatRange(
     new Date(selected.deliveryStartAt),
