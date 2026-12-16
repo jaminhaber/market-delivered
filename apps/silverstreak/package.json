@@ -15,6 +15,7 @@
     "astro": "^7.4.3",
     "@astrojs/vercel": "^11.0.17",
     "@trpc/client": "^11.0.0",
+    "@market/admin": "*",
     "@market/api": "*",
     "@market/mcp-instructions": "*",
     "@market/mcp": "*",

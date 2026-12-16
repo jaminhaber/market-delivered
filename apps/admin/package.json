@@ -2,6 +2,10 @@
   "name": "@market/admin",
   "private": true,
   "type": "module",
+  "exports": {
+    "./oauth": "./src/OAuthConsent.tsx",
+    "./api": "./src/api.ts"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
