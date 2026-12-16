@@ -23,6 +23,13 @@ import Site from '../layouts/Site.astro';
         dependable and labor free channel for selling their goods.
       </p>
       <p>- Harrison and Parker</p>
+      <img
+        class="order-stamp"
+        src="/images/order-stamp.svg"
+        alt=""
+        width="295"
+        height="303"
+      />
     </div>
   </section>
 </Site>
@@ -36,5 +43,12 @@ import Site from '../layouts/Site.astro';
     max-width: 820px;
     font-size: 28px;
     line-height: 1.4;
+  }
+
+  .order-stamp {
+    display: block;
+    width: clamp(96px, 15vw, 140px);
+    height: auto;
+    margin: 32px auto 0;
   }
 </style>
