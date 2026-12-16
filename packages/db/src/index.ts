@@ -25,6 +25,7 @@ export * from './auth-schema.js';
 export * from './oauth-schema.js';
 export * from './market-schema.js';
 export { ensureUpcomingRuns } from './recurrence.js';
+export { nextMarketClose } from './close-markets.js';
 export {
   NetworkJobError,
   runMarketRunsJob,

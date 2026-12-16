@@ -4,6 +4,7 @@ import * as s from '@market/db';
 import { z } from 'zod';
 import { createHash, randomBytes } from 'node:crypto';
 import { checkoutReview } from './checkout.js';
+import { getMarketCloseCache } from './market-close-cache.js';
 import { addressInput, formatAddress } from './addresses.js';
 export type Actor = {
   id: string;
@@ -781,7 +782,7 @@ export function operations(db: s.Database, actor: Actor) {
     },
     async saveSchedule(input: z.infer<typeof scheduleInput>) {
       admin();
-      return db.transaction(async (tx) => {
+      const saved = await db.transaction(async (tx) => {
         const [market] = await tx
           .select()
           .from(s.markets)
@@ -803,6 +804,8 @@ export function operations(db: s.Database, actor: Actor) {
         await audit(tx, actor, 'schedule.saved', schedule!.id);
         return schedule!;
       });
+      await getMarketCloseCache()?.invalidate();
+      return saved;
     },
     async saveScheduleInventory(input: z.infer<typeof scheduleInventoryInput>) {
       admin();
@@ -876,7 +879,7 @@ export function operations(db: s.Database, actor: Actor) {
     },
     async updateRun(id: string, input: z.infer<typeof runInput>) {
       admin();
-      return db.transaction(async (tx) => {
+      const saved = await db.transaction(async (tx) => {
         const run = await lockRun(tx, id);
         ensure(
           run.status === 'scheduled' && run.cutoffAt > (await clock(tx)),
@@ -942,6 +945,8 @@ export function operations(db: s.Database, actor: Actor) {
         await audit(tx, actor, 'run.updated', id);
         return updated!;
       });
+      await getMarketCloseCache()?.invalidate();
+      return saved;
     },
     async updateProduce(id: string, input: z.infer<typeof produceInput>) {
       admin();
@@ -1025,7 +1030,7 @@ export function operations(db: s.Database, actor: Actor) {
     },
     async scheduleRun(input: z.infer<typeof runInput>) {
       admin();
-      return db.transaction(async (tx) => {
+      const saved = await db.transaction(async (tx) => {
         ensure(
           new Date(input.cutoffAt) > (await clock(tx)),
           'Cutoff must be in the future',
@@ -1055,6 +1060,8 @@ export function operations(db: s.Database, actor: Actor) {
         await audit(tx, actor, 'run.scheduled', run.id);
         return run;
       });
+      await getMarketCloseCache()?.invalidate();
+      return saved;
     },
     async saveInventory(input: z.infer<typeof inventoryInput>) {
       admin();
@@ -2256,7 +2263,7 @@ export function operations(db: s.Database, actor: Actor) {
     },
     async cancelRun(id: string, options: { allowOrders?: boolean } = {}) {
       admin();
-      return db.transaction(async (tx) => {
+      const result = await db.transaction(async (tx) => {
         const run = await lockRun(tx, id);
         ensure(
           run.status === 'scheduled',
@@ -2337,6 +2344,8 @@ export function operations(db: s.Database, actor: Actor) {
         await audit(tx, actor, 'run.cancelled', id);
         return { success: true };
       });
+      await getMarketCloseCache()?.invalidate();
+      return result;
     },
   };
 }

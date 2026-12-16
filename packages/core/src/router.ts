@@ -41,6 +41,7 @@ import {
   runDetail,
 } from './queries.js';
 import { checkRateLimit } from './rate-limit.js';
+import { generateMarketRuns } from './jobs.js';
 import { availableMarketRuns, marketInventory } from './catalog.js';
 import type { EmailConfig } from './email.js';
 import {
@@ -684,7 +685,7 @@ export const appRouter = t.router({
       .input(z.object({ includeEmpty: z.boolean().default(false) }).optional())
       .query(({ ctx, input }) => recentJobRuns(ctx.db, input?.includeEmpty)),
     runSchedulingJob: admin.mutation(({ ctx }) =>
-      s.runMarketRunsJob(ctx.db, 'admin'),
+      generateMarketRuns(ctx.db, 'admin'),
     ),
     schedules: admin.query(async ({ ctx }) => {
       const schedules = await ctx.db

@@ -1,7 +1,7 @@
 import { startServer } from '@market/core/runtime';
 import { createServer } from '@market/core/server';
 import { registerMcp } from '@market/mcp';
-await startServer((db, env) =>
+await startServer((db, env, prepareDatabase) =>
   createServer(
     db,
     {
@@ -26,5 +26,6 @@ await startServer((db, env) =>
           : undefined,
     },
     registerMcp,
+    prepareDatabase,
   ),
 );

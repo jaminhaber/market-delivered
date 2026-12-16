@@ -55,6 +55,7 @@ import { MCP_SCOPE, oauthIdentity } from '@market/core/oauth';
 import { resolveOAuth, type OAuthSource } from '@market/core/oauth-routes';
 import type { ServerConfig } from '@market/core/server';
 import { orderDetails, recentJobRuns } from '@market/core/queries';
+import { generateMarketRuns } from '@market/core/jobs';
 
 const result = (value: unknown): CallToolResult => ({
   content: [{ type: 'text', text: JSON.stringify(value) }],
@@ -1148,7 +1149,7 @@ export function registerMcp(
               'Run the market scheduling job now after updating recurring schedules or defaults. Safe to retry; preserves existing runs and orders.',
             inputSchema: z.object({}),
           },
-          (_input, { db }) => call(() => s.runMarketRunsJob(db, 'admin')),
+          (_input, { db }) => call(() => generateMarketRuns(db, 'admin')),
         );
         networkTool(
           'list_job_runs',

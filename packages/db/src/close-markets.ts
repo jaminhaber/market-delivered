@@ -1,6 +1,7 @@
 import { networkWhere, networkValues } from './network-scope.js';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, min, sql } from 'drizzle-orm';
 import type { Database } from './index.js';
+import { networks } from './network-schema.js';
 import {
   inventory,
   marketRuns,
@@ -10,6 +11,21 @@ import {
 } from './market-schema.js';
 
 export const pendingOrderStatuses = ['placed', 'claimed'] as const;
+
+// An unfinished delivery can leave an expired run open. Keep checking it until
+// the closing transaction can complete it, even if no future dates exist.
+const needsClosing = sql`(${marketRuns.status} IN ('scheduled','shopping','delivering') OR EXISTS (SELECT 1 FROM ${orders} WHERE ${orders.runId} = ${marketRuns.id} AND ${orders.status} IN ('placed','claimed')))`;
+
+// The platform cron needs a single deadline across all non-deleted networks.
+export async function nextMarketClose(db: Database) {
+  const [row] = await db
+    .select({ endsAt: min(marketRuns.endsAt) })
+    .from(marketRuns)
+    .innerJoin(networks, eq(networks.id, marketRuns.networkId))
+    .where(and(isNull(networks.deletedAt), needsClosing));
+  return row!.endsAt;
+}
+
 export async function closeExpiredMarkets(
   db: Pick<Database, 'transaction'>,
   asOf = new Date(),
@@ -23,10 +39,7 @@ export async function closeExpiredMarkets(
         networkWhere(
           tx,
           marketRuns,
-          and(
-            sql`${marketRuns.endsAt} <= ${asOf}`,
-            sql`(${marketRuns.status} IN ('scheduled','shopping','delivering') OR EXISTS (SELECT 1 FROM ${orders} WHERE ${orders.runId} = ${marketRuns.id} AND ${orders.status} IN ('placed','claimed')))`,
-          ),
+          and(sql`${marketRuns.endsAt} <= ${asOf}`, needsClosing),
         ),
       )
       .orderBy(asc(marketRuns.id))

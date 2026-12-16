@@ -52,12 +52,15 @@ export async function createServer(
   db: Database,
   config: ServerConfig,
   registerAssistantRoutes: AssistantRouteRegistrar,
+  prepareDatabase?: () => Promise<void>,
 ) {
   const credentials = createStorefrontCredentials(
     db,
     config.storefrontEncryptionSecret,
   );
-  const server = createHttpServer(db, credentials.resolve);
+  const server = createHttpServer(db, credentials.resolve, prepareDatabase);
+  // Cron authenticates independently and must bypass DB-backed CORS lookups.
+  registerJobs(server, db, config.cronSecret, prepareDatabase);
   const frontendOrigins = cachedRead(
     async () =>
       db
@@ -68,7 +71,9 @@ export async function createServer(
   );
   // Public catalog reads bypass session resolution and the DB-backed CORS hook.
   registerPublicInventory(server, db, config.images);
-  const oauth = createOAuth(db, config);
+  // OAuth initialization reads the resource table. Do it on first use so
+  // cached cron checks never open a connection, even on a cold start.
+  const oauth = cachedRead(async () => createOAuth(db, config), Infinity);
   await server.register(async (server) => {
     await server.register(cors, () => async (request: FastifyRequest) => {
       const identityRoute =
@@ -202,7 +207,6 @@ export async function createServer(
         },
       },
     });
-    registerJobs(server, db, config.cronSecret);
   });
   await server.register(
     async (admin) => {

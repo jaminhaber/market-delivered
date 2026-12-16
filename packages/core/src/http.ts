@@ -29,6 +29,7 @@ export function logRequestPath(url = '') {
 export function createHttpServer(
   db: Database,
   resolveKeys?: (id: string) => Promise<readonly string[]>,
+  prepareDatabase?: () => Promise<void>,
 ) {
   // Limit signed traffic by ingress before a credential lookup. A storefront
   // carries many visitors, so its ceiling is higher than an individual budget.
@@ -111,6 +112,9 @@ export function createHttpServer(
     const directIp = requestClientIp(request);
     request.headers[CLIENT_IP_HEADER] = directIp;
     if (path === '/health') return;
+    // Job handlers decide whether they need Postgres after authenticating.
+    const job = request.routeOptions.url?.startsWith('/internal/jobs/');
+    if (!job) await prepareDatabase?.();
     const rpc = /^\/(?:admin\/)?trpc\/(.+)$/.exec(path);
     let procedures: string[] = [];
     try {
@@ -133,6 +137,7 @@ export function createHttpServer(
         : 1);
     let ip = directIp;
     if (
+      !job &&
       resolveKeys &&
       typeof tenant === 'string' &&
       typeof proof === 'string' &&

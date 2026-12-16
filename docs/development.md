@@ -37,7 +37,8 @@ Schema lives in `packages/db/src`; SQL/history lives in `packages/db/drizzle`.
 Generate changes with `npm run db:generate`, inspect them, and apply with
 `npm run db:migrate`. Commit generated SQL and migration metadata together.
 
-The backend applies pending migrations before listening. An advisory lock
+The backend applies pending migrations before listening locally and before
+the first database request on Vercel. An advisory lock
 serializes concurrent migration attempts. Deploy schema changes compatible with
 old instances during rolling releases. App rollback does not roll back data.
 

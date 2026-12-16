@@ -40,3 +40,24 @@ GET endpoints are `/internal/jobs/market-runs` and `/internal/jobs/close-markets
 they require `Authorization: Bearer <CRON_SECRET>` and are not exposed by the admin
 project or Silverstreak. Cron runs only on production deployments. Configure a
 separate staging database when verifying schedules.
+
+## Idle market checks on Vercel
+
+The production closing cron still runs every five minutes. After a successful
+sweep, the API remembers the earliest outstanding market end across all active
+networks in [Vercel Runtime Cache](https://vercel.com/docs/caching/runtime-cache).
+An authenticated check before that time returns `status: "skipped"` without
+connecting to Postgres. Look for `reason: "not-due"` in runtime logs.
+The first check on a new deployment, a missing or unreadable cache entry, or
+the first tick at or after the deadline runs the normal job. A failed or
+lock-skipped sweep never advances the deadline. An expired market with active
+fulfillment keeps the five-minute database checks until it can finish.
+
+The API invalidates the marker when dates are created, edited, cancelled or
+generated, including changes through MCP. Concurrent edits invalidate a refresh
+already in progress. The marker lasts at most one hour, even with no dates.
+This bounds the delay if invalidation fails or a change bypasses the API.
+After direct SQL or CLI schedule changes, invalidate the
+`market-delivered:close-markets` tag in the API project's Runtime Cache if a
+market needs to close sooner. The local worker and manual jobs always check
+Postgres directly.

@@ -62,8 +62,8 @@ registering their domains and network context; they share the same backend.
 
 1. Push the repository and configure the shared backend project's production
    environment. Use a new production database or back up the existing database.
-2. Deploy the backend. It applies pending migrations before listening; verify
-   `/health` and `/ready`.
+2. Deploy the backend. Verify `/health` and `/ready`. On Vercel, `/ready`
+   applies pending migrations on first use and verifies database connectivity.
 3. From a trusted terminal with production `DATABASE_URL` and
    `ADMIN_BOOTSTRAP_PASSWORD`, run `npm run admin:bootstrap -- owner@example.com`
    if no global administrator exists. Unset the bootstrap password afterward.
@@ -107,8 +107,10 @@ Review any already duplicated market dates manually before changing their hours.
 
 ## Database and jobs
 
-The backend applies migrations at startup using an advisory lock. SQL assets are
-included in the backend bundle. Builds do not require a database. Give preview
+On Vercel, each backend instance applies migrations under an advisory lock
+before handling its first database request. This lets a [cached market check](jobs.md#idle-market-checks-on-vercel)
+or a health check run without waking Postgres. SQL assets are included in the
+backend bundle. Builds do not require a database. Give preview
 and staging deployments their own databases, credentials, and registered origins.
 Rolling releases require compatible migrations.
 
