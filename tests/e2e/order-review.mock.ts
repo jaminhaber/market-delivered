@@ -17,11 +17,16 @@ for (const profile of ['complete', 'incomplete'] as const) {
         name: 'Decrease quantity for Navel oranges',
       });
       const liveSlip = page.locator('[data-live-delivery-fee]');
+      const review = page.getByRole('button', { name: 'Review order' });
       await expect(liveSlip).toBeHidden();
+      await expect(review).toBeHidden();
       await expect(decrease).toBeHidden();
       await expect(quantity).toBeHidden();
       await increase.click();
       await expect(quantity).toHaveValue('1');
+      await expect(review).toBeVisible();
+      if (width === 320) await expect(review).toBeInViewport({ ratio: 1 });
+      await expect(liveSlip.locator('tr.blank:visible')).toHaveCount(4);
       await expect(
         liveSlip.getByRole('row', { name: /Estimated total.*\$8\.50/ }),
       ).toBeVisible();
@@ -31,10 +36,11 @@ for (const profile of ['complete', 'incomplete'] as const) {
         liveSlip.getByRole('row', { name: /Estimated total.*\$12\.00/ }),
       ).toBeVisible();
       await decrease.click();
-      await decrease.click();
+      await decrease.press('Enter');
       await expect(decrease).toBeHidden();
       await expect(quantity).toBeHidden();
       await expect(liveSlip).toBeHidden();
+      await expect(review).toBeHidden();
       await expect(increase).toBeFocused();
       await increase.click();
       await quantity.fill('30');
@@ -44,7 +50,7 @@ for (const profile of ['complete', 'incomplete'] as const) {
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBeLessThanOrEqual(width);
-      await page.getByRole('button', { name: 'Review order' }).click();
+      await review.click();
 
       const slip = page.getByRole('region', {
         name: 'Silverstreak order summary for Silver Lake Farmers Market',
@@ -102,6 +108,32 @@ for (const profile of ['complete', 'incomplete'] as const) {
       await page.getByRole('button', { name: 'Edit order' }).click();
       await expect(quantity).toHaveValue('2');
       await expect(liveSlip).toBeVisible();
+      await expect(review).toBeVisible();
     });
   }
 }
+
+test('the invoice and separate review button stay visible while browsing', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/order?profile=complete');
+  // The preview catalog only has one product.
+  await page.addStyleTag({ content: '.catalog { min-height: 300vh; }' });
+  await page.getByRole('button', { name: /Increase quantity/ }).click();
+  await page.evaluate(() => document.fonts.ready);
+
+  const slip = page.locator('[data-live-delivery-fee]');
+  const review = page.getByRole('button', { name: 'Review order' });
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await expect(slip).toBeInViewport({ ratio: 0.99 });
+  await expect(review).toBeInViewport({ ratio: 0.99 });
+  const card = (await slip.boundingBox())!;
+  const button = (await review.boundingBox())!;
+  expect(button.y).toBeGreaterThan(card.y + card.height);
+
+  await page.evaluate(() => window.scrollBy(0, 400));
+  expect((await slip.boundingBox())!.y).toBeCloseTo(card.y, 0);
+  expect((await review.boundingBox())!.y).toBeCloseTo(button.y, 0);
+});

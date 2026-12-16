@@ -2736,9 +2736,22 @@ test('batch claim validates selections, returns individual outcomes, and retries
     totalCostCents: 250,
   });
   await driver.rpc.driver.finish.mutate({ id: own.id });
+  await driver.rpc.driver.packOrder.mutate({ orderId: own.id });
   await driver.rpc.driver.deliver.mutate({
     orderId: own.id,
     status: 'out_for_delivery',
+  });
+  await rejectCode(
+    driver.rpc.driver.deliver.mutate({
+      orderId: own.id,
+      status: 'delivered',
+    }),
+    'CONFLICT',
+  );
+  await driver.rpc.orders.recordCash.mutate({
+    orderId: own.id,
+    amountCents: 850,
+    note: 'Collected in full',
   });
   await driver.rpc.driver.deliver.mutate({
     orderId: own.id,
@@ -3281,11 +3294,25 @@ test('driver workspace resumes active trips and packs and completes deliveries a
       deliveriesCompleted: 2,
       cashOutstandingCents: 750,
     });
+    const partial = workspace.trip!.orders.find(
+      (order) => order.id === second.id,
+    )!;
+    expect(partial.cashRecordedAt).toBeTruthy();
     await driver.rpc.orders.recordCash.mutate({
       orderId: second.id,
       amountCents: 850,
+      expectedCashRecordedAt: partial.cashRecordedAt,
       note: 'Balance collected',
     });
+    await rejectCode(
+      driver.rpc.orders.recordCash.mutate({
+        orderId: second.id,
+        amountCents: 100,
+        expectedCashRecordedAt: partial.cashRecordedAt,
+        note: 'Stale entry from another phone',
+      }),
+      'CONFLICT',
+    );
     expect(await driver.rpc.driver.workspace.query()).toEqual({
       trips: [],
       trip: null,
@@ -3296,6 +3323,60 @@ test('driver workspace resumes active trips and packs and completes deliveries a
     ).toBe('complete');
   } finally {
     for (const person of [customer, driver, rival])
+      await person.request.dispose();
+  }
+});
+
+test('only a ready administrator can hand off their own order to a ready driver', async () => {
+  const { run, stock, admin } = await setup();
+  const driver = await actor('driver'),
+    partner = await actor('driver');
+  try {
+    const order = await place(driver.rpc, {
+      runId: run.id,
+      requestId: randomUUID(),
+      items: [{ inventoryId: stock.id, quantity: 1 }],
+    });
+    await driver.rpc.driver.claim.mutate({ id: order.id });
+    const transfer = { orderId: order.id, driverId: partner.id };
+    expect((await driver.rpc.driver.workspace.query()).trip!.teammates).toEqual(
+      [],
+    );
+    await rejectCode(driver.rpc.driver.handoff.mutate(transfer), 'FORBIDDEN');
+    await db
+      .update(networkMemberships)
+      .set({ role: 'network_admin' })
+      .where(
+        and(
+          eq(networkMemberships.userId, driver.id),
+          eq(networkMemberships.networkId, TEST_NETWORK_ID),
+        ),
+      );
+    await admin.rpc.admin.reviewDriver.mutate({
+      userId: partner.id,
+      status: 'suspended',
+    });
+    expect(
+      (await driver.rpc.driver.workspace.query()).trip!.teammates.map(
+        (row) => row.id,
+      ),
+    ).not.toContain(partner.id);
+    await rejectCode(driver.rpc.driver.handoff.mutate(transfer), 'FORBIDDEN');
+    await admin.rpc.admin.reviewDriver.mutate({
+      userId: partner.id,
+      status: 'approved',
+    });
+    await driver.rpc.driver.handoff.mutate(transfer);
+    await rejectCode(driver.rpc.driver.handoff.mutate(transfer), 'CONFLICT');
+    await rejectCode(
+      driver.rpc.driver.workspace.query({ runId: run.id }),
+      'NOT_FOUND',
+    );
+    expect(
+      (await partner.rpc.driver.workspace.query()).trip!.orders[0],
+    ).toMatchObject({ id: order.id, status: 'claimed' });
+  } finally {
+    for (const person of [driver, partner, admin])
       await person.request.dispose();
   }
 });

@@ -35,10 +35,24 @@ try {
 ---
 
 <Site title="Your orders — Silverstreak">
-  <section class="shop-page">
+  <section class="shop-page account-content orders-content">
     <h1>Your orders.</h1>
-    <div class="shop-links">
+    <div class="orders-tools">
       <a href="/order">Shop the market</a>
+      <form method="get" class="orders-filter">
+        <label>
+          <input
+            type="checkbox"
+            name="includeCancelled"
+            value="1"
+            checked={includeCancelled}
+          />
+          Show cancelled orders
+        </label>
+        <noscript>
+          <button class="quiet-button">Update view</button>
+        </noscript>
+      </form>
     </div>
     {orders.some(
       (order) => order.id === Astro.url.searchParams.get('placed'),
@@ -58,11 +72,7 @@ try {
         {error}
       </p>
     )}
-    {!error && !orders.length && (
-      <p class="shop-empty">
-        No orders to show. <a href="/order">See what’s available.</a>
-      </p>
-    )}
+    {!error && !orders.length && <p class="shop-empty">No orders to show.</p>}
     <div class="order-list">
       {orders.map((order) => (
         <OrderCard
@@ -81,20 +91,6 @@ try {
         </OrderCard>
       ))}
     </div>
-    <form method="get" class="orders-filter">
-      <label>
-        <input
-          type="checkbox"
-          name="includeCancelled"
-          value="1"
-          checked={includeCancelled}
-        />
-        Show cancelled orders
-      </label>
-      <noscript>
-        <button class="quiet-button">Update view</button>
-      </noscript>
-    </form>
   </section>
 </Site>
 

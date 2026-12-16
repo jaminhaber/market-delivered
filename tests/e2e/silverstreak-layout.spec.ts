@@ -104,7 +104,33 @@ for (const viewport of [
           viewport.width,
         );
       }
-      if (signedIn) await saveScreenshot('home-profile-menu');
+      if (signedIn) {
+        await saveScreenshot('home-profile-menu');
+        await page.getByRole('link', { name: 'Manage account' }).click();
+        const title = page.locator('main h1');
+        await expect(title).toHaveCSS('text-align', 'center');
+        const accountBox = await title.boundingBox();
+        await insideViewport(
+          page.getByRole('tab', { name: 'Delivery' }),
+          viewport.width,
+        );
+        await insideViewport(
+          page.getByRole('tab', { name: 'Password' }),
+          viewport.width,
+        );
+        await saveScreenshot('account');
+        await page.locator('.profile-menu summary').click();
+        await page.getByRole('link', { name: 'See orders' }).click();
+        await expect(title).toHaveText('Your orders.');
+        await expect(title).toHaveCSS('text-align', 'center');
+        await expect(title).toHaveCSS('width', `${accountBox!.width}px`);
+        await insideViewport(
+          page.getByLabel('Show cancelled orders'),
+          viewport.width,
+        );
+        await expect(page.getByText('No orders to show.')).toBeVisible();
+        await saveScreenshot('orders');
+      }
     });
   }
 }

@@ -49,6 +49,7 @@ const Title = live ? 'h2' : 'h1';
 <section
   class="grocery-slip"
   data-live-delivery-fee={liveDeliveryFeeCents}
+  tabindex={live ? 0 : undefined}
   hidden={live && selectedCount === 0}
   aria-label={`Silverstreak order summary for ${marketName}`}
 >
@@ -155,6 +156,7 @@ const Title = live ? 'h2' : 'h1';
   }
 
   .grocery-slip {
+    --slip-paper: #f5d9bb;
     --slip-red: #bf2f0f;
     --slip-rule: #547456;
     position: relative;
@@ -162,7 +164,7 @@ const Title = live ? 'h2' : 'h1';
     overflow: hidden;
     padding: clamp(16px, 5vw, 34px);
     border: 1px solid #82705e;
-    background: #f5d9bb;
+    background: var(--slip-paper);
     color: #30583a;
   }
 
@@ -362,6 +364,32 @@ const Title = live ? 'h2' : 'h1';
     font-weight: inherit;
     letter-spacing: 0.04em;
     text-transform: uppercase;
+  }
+
+  @media (width > 900px) {
+    .grocery-slip[data-live-delivery-fee] {
+      overflow-y: auto;
+      padding: 16px clamp(16px, 2vw, 34px);
+    }
+
+    [data-live-delivery-fee] .blank {
+      height: clamp(1.5rem, 3.6dvh, 3.4rem);
+    }
+
+    /* Keep the totals above the review button as long orders scroll. */
+    [data-live-delivery-fee] table {
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+
+    [data-live-delivery-fee] tfoot {
+      position: sticky;
+      bottom: 0;
+      background: var(--slip-paper);
+      box-shadow:
+        0 -1px var(--slip-rule),
+        0 16px var(--slip-paper);
+    }
   }
 </style>
 

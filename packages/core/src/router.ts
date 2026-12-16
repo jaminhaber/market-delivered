@@ -420,6 +420,7 @@ export const appRouter = t.router({
       .input(
         z.object({
           orderId: z.uuid(),
+          expectedCashRecordedAt: z.iso.datetime().nullable().optional(),
           amountCents: z.number().int().min(0).max(100_000_000),
           note: z.string().trim().max(500).default(''),
         }),
@@ -476,11 +477,18 @@ export const appRouter = t.router({
     packOrder: authenticated
       .input(z.object({ orderId: z.uuid() }))
       .mutation(({ ctx, input }) => ctx.ops.packOrder(input.orderId)),
+    handoff: admin
+      .input(z.object({ orderId: z.uuid(), driverId: z.string().min(1) }))
+      .mutation(async ({ ctx, input }) => {
+        await ctx.ops.assignDriver({ ...input, handoff: true });
+        return { success: true };
+      }),
     completeDelivery: authenticated
       .input(
         z.object({
           orderId: z.uuid(),
           expectedTotalCents: z.number().int().min(0).max(100_000_000),
+          expectedCashRecordedAt: z.iso.datetime().nullable().optional(),
           amountCents: z.number().int().min(0).max(100_000_000),
           note: z.string().trim().max(500).default(''),
         }),

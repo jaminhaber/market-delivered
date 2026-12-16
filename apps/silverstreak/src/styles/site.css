@@ -398,9 +398,6 @@ h1 em {
 .shop-intro .button {
   margin-top: 25px;
 }
-.account-content > h1 {
-  text-align: center;
-}
 .shop-empty {
   padding: 30px 0;
   max-width: 530px;
@@ -459,7 +456,57 @@ h1 em {
 }
 .account-content {
   max-width: 650px;
-  width: 100%;
+  overflow-wrap: anywhere;
+}
+.account-content > h1 {
+  text-align: center;
+}
+.account-session {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-bottom: 20px;
+  text-align: center;
+  font-size: 17px;
+}
+.account-tabs {
+  display: flex;
+  margin-bottom: 32px;
+  border-bottom: 1px solid var(--ink);
+}
+.account-tabs a {
+  flex: 1;
+  padding: 12px 4px;
+  text-align: center;
+  font-size: 19px;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+}
+.account-tabs a:hover,
+.account-tabs a[aria-selected='true'] {
+  color: var(--brand-green-hover);
+}
+.account-tabs a[aria-selected='true'] {
+  border-color: currentColor;
+  font-weight: bold;
+}
+.account-tabs a:focus-visible {
+  outline-offset: -4px;
+}
+.account-content > section {
+  scroll-margin-top: 120px;
+}
+.account-content > section:focus-visible {
+  outline: 2px solid var(--brand-green);
+  outline-offset: 6px;
+}
+.account-content p a,
+#driver-profile-heading a,
+.orders-tools a {
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 .mcp-page > section {
   margin: 32px 0;
@@ -686,9 +733,8 @@ h1 em {
   font-size: 16px;
 }
 .market-catalog {
-  --market-column-gap: clamp(24px, 5vw, 90px);
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  gap: var(--market-column-gap);
+  gap: clamp(24px, 5vw, 90px);
   align-items: start;
   margin: 24px 4vw 0;
 }
@@ -788,34 +834,11 @@ h1 em {
   gap: 16px;
   min-width: 0;
 }
-.market-review-controls {
-  position: fixed;
-  z-index: 5;
-  inset: auto 4vw 0 auto;
-  width: calc((100% - 8vw - var(--market-column-gap)) / 2.2);
-  border-top: 1px solid var(--ink);
-  background: var(--paper);
-}
-
-:root:has(.market-review-controls) {
-  --market-review-clearance: calc(
-    clamp(64px, 9vw, 140px) + env(safe-area-inset-bottom)
-  );
-  scroll-padding-bottom: var(--market-review-clearance);
-}
-
-.site-shell:has(.market-review-controls) {
-  padding-bottom: var(--market-review-clearance);
-}
-
-:root:has(.market-review-controls :is(.market-profile-prompt, .shop-notice)) {
-  scroll-padding-bottom: calc(var(--market-review-clearance) + 80px);
-}
-
-.site-shell:has(
-  .market-review-controls :is(.market-profile-prompt, .shop-notice)
-) {
-  padding-bottom: calc(var(--market-review-clearance) + 80px);
+@media (scripting: enabled) {
+  .grocery-slip[hidden] ~ .market-review-controls .market-review-button,
+  .grocery-slip[hidden] ~ p {
+    display: none;
+  }
 }
 .market-sidebar .market-review-controls .shop-notice {
   max-width: none;
@@ -829,13 +852,13 @@ h1 em {
 .market-catalog .market-review-button {
   display: block;
   width: 100%;
-  min-height: var(--market-review-clearance);
+  min-height: clamp(64px, 6vw, 100px);
   border: 0;
   padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
-  background: var(--paper);
+  background: transparent;
   color: var(--ink);
   font-family: var(--font-avenir);
-  font-size: clamp(26px, 4.3vw, 68px);
+  font-size: clamp(26px, 3.4vw, 54px);
   line-height: 1;
 }
 .market-review-button span {
@@ -880,6 +903,40 @@ h1 em {
   width: 14px;
   height: 14px;
   accent-color: var(--ink);
+}
+.orders-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 16px;
+  font-size: 17px;
+}
+.orders-tools a,
+.orders-tools label {
+  padding-block: 12px;
+  cursor: pointer;
+  gap: 8px;
+}
+.orders-tools .orders-filter {
+  margin: 0;
+  color: inherit;
+  font-size: 16px;
+}
+.orders-tools input {
+  margin: 0;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--brand-green);
+}
+.orders-content .shop-empty {
+  max-width: none;
+  text-align: center;
+  border-top: 1px solid var(--ink);
+}
+.order-list .order-card + .order-card {
+  border-top: 0;
 }
 .order-review {
   width: min(580px, 100% - 8vw);
@@ -947,13 +1004,49 @@ h1 em {
   }
 }
 
+@media (width > 900px) {
+  .market-sidebar:has(.market-review-controls) {
+    position: sticky;
+    top: 16px;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 32px);
+  }
+  .market-review-controls + p {
+    text-align: center;
+    text-wrap: balance;
+  }
+}
+
 @media (max-width: 900px) {
   .market-catalog:has(.market-review-controls) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .market-review-controls {
-    inset-inline: 0;
-    width: auto;
+  .grocery-slip:not([hidden]) ~ .market-review-controls {
+    position: fixed;
+    z-index: 5;
+    inset: auto 0 0;
+    border-top: 1px solid var(--ink);
+    background: var(--paper);
+  }
+  :root:has([data-live-delivery-fee]:not([hidden])) {
+    --market-review-height: calc(
+      clamp(64px, 9vw, 140px) + env(safe-area-inset-bottom)
+    );
+    --market-review-clearance: calc(
+      var(--market-review-height) + var(--market-notice-height, 0px)
+    );
+    scroll-padding-bottom: var(--market-review-clearance);
+  }
+  :root:has(.market-review-controls :is(.market-profile-prompt, .shop-notice)) {
+    --market-notice-height: 80px;
+  }
+  .site-shell:has(.market-review-controls) {
+    padding-bottom: var(--market-review-clearance, 0px);
+  }
+  .market-catalog .market-review-button {
+    min-height: var(--market-review-height, 64px);
+    font-size: clamp(26px, 4.3vw, 68px);
   }
 }
 

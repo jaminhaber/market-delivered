@@ -1,22 +1,33 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, rpc } from './api';
-import { ErrorState, Loading, money, useAction, when } from './ui';
+import {
+  ErrorState,
+  Loading,
+  money,
+  type Action,
+  when,
+  windowLabel,
+  count,
+} from './ui';
 type DriverMarketGroup = Awaited<
   ReturnType<typeof rpc.driver.orderGroups.query>
 >['markets'][number];
 type DriverDateGroup = DriverMarketGroup['dates'][number];
 
+const pageSize = 100; // Maximum atomic claim batch.
+
 export function AvailableOrders({
+  action,
   onBack,
   onClaimed,
 }: {
+  action: Action;
   onBack: () => void;
-  onClaimed: (runId: string, message: string) => void;
+  onClaimed: (runId: string) => void;
 }) {
   const [offset, setOffset] = useState(0);
   const [marketId, setMarketId] = useState('');
-  const [checked, setChecked] = useState<string[]>([]);
   const markets = useQuery(api.markets.list.queryOptions());
   const orders = useQuery(
     api.driver.orderGroups.queryOptions(
@@ -25,53 +36,52 @@ export function AvailableOrders({
         marketId: marketId || undefined,
         limit: 5,
         offset,
-        orderLimit: 25,
+        orderLimit: pageSize,
       },
-      { refetchInterval: 15000 },
+      { refetchInterval: 15000, staleTime: 0 },
     ),
   );
-  const { act, busy, notice } = useAction();
+  const { act, busy } = action;
   function changePage(next: number) {
     setOffset(next);
-    setChecked([]);
   }
   useEffect(() => {
     const total = orders.data?.totalGroups;
     if (total !== undefined && offset > 0 && offset >= total)
       changePage(Math.max(0, Math.floor((total - 1) / 5) * 5));
   }, [orders.data?.totalGroups, offset]);
-  function toggle(ids: string[], on: boolean) {
-    setChecked((current) =>
-      on
-        ? [...new Set([...current, ...ids])]
-        : current.filter((id) => !ids.includes(id)),
-    );
-  }
-  function claim(runId: string, orderIds: string[]) {
-    void act(async () => {
+  async function claim(runId: string, orderIds: string[]) {
+    let result = '';
+    const ok = await act(async () => {
       const { results } = await rpc.driver.claimBatch.mutate({
         runId,
         orderIds,
       });
-      const successful = results.filter((result) => result.status !== 'failed');
-      const failed = results.filter((result) => result.status === 'failed');
-      if (!successful.length)
+      const failed = results.filter((row) => row.status === 'failed');
+      const taken = results.length - failed.length;
+      if (!taken)
         throw new Error(failed[0]?.message || 'No orders could be claimed.');
-      onClaimed(
-        runId,
-        `${successful.length} ${successful.length === 1 ? 'order' : 'orders'} added to your trip.${failed.length ? ` ${failed.length} could not be claimed: ${failed[0]!.message}` : ''}`,
-      );
-    }, 'Orders added to your trip');
+      result =
+        `${count(taken, 'order')} on your trip.` +
+        (failed.length
+          ? ` ${failed.length} no longer available. Check your list.`
+          : '');
+    });
+    if (ok) {
+      onClaimed(runId);
+      action.setMessage(result);
+    }
   }
   return (
     <>
-      <button className="secondary" disabled={busy} onClick={onBack}>
+      <button className="quiet" disabled={busy} onClick={onBack}>
         Back to my trip
       </button>
       <div className="page-heading">
         <h1>Find orders</h1>
         <p>
-          Choose the orders you can deliver. We’ll combine the shopping for you.
+          Claim the whole date for one shopping list, or select orders to split
+          the work.
         </p>
       </div>
       {(markets.data?.length ?? 0) > 1 && (
@@ -94,11 +104,13 @@ export function AvailableOrders({
           </select>
         </label>
       )}
-      {notice}
       {orders.isPending ? (
         <Loading />
       ) : orders.isError ? (
-        <ErrorState error={orders.error} />
+        <>
+          <ErrorState error={orders.error} />
+          <button onClick={() => void orders.refetch()}>Retry</button>
+        </>
       ) : (
         <div className="driver-market-list">
           {!orders.data.markets.length && (
@@ -122,10 +134,7 @@ export function AvailableOrders({
                   key={date.run.id}
                   market={market}
                   date={date}
-                  checked={checked}
                   busy={busy}
-                  onToggle={toggle}
-                  onClaim={(id) => claim(date.run.id, [id])}
                   onClaimBatch={claim}
                 />
               ))}
@@ -158,40 +167,47 @@ export function AvailableOrders({
 function DriverDate({
   market,
   date,
-  checked,
   busy,
-  onToggle,
-  onClaim,
   onClaimBatch,
 }: {
   market: DriverMarketGroup['market'];
   date: DriverDateGroup;
-  checked: string[];
   busy: boolean;
-  onToggle: (ids: string[], on: boolean) => void;
-  onClaim: (id: string) => void;
   onClaimBatch: (runId: string, ids: string[]) => void;
 }) {
   const [offset, setOffset] = useState(0);
+  const [checked, setChecked] = useState<string[]>([]);
+  function toggle(ids: string[], on: boolean) {
+    setChecked((previous) => {
+      const current = previous.filter((id) =>
+        items.some((order) => order.id === id),
+      );
+      return on
+        ? [...new Set([...current, ...ids])]
+        : current.filter((id) => !ids.includes(id));
+    });
+  }
   const run = date.run;
   const pageQuery = useQuery(
     api.driver.orders.queryOptions(
-      { runId: run.id, view: 'available', limit: 25, offset },
-      { enabled: offset > 0, refetchInterval: 15000 },
+      { runId: run.id, view: 'available', limit: pageSize, offset },
+      { enabled: offset > 0, refetchInterval: 15000, staleTime: 0 },
     ),
   );
   const page = offset === 0 ? date.page : pageQuery.data;
   useEffect(() => {
     const total = page?.total;
     if (total !== undefined && offset > 0 && offset >= total)
-      setOffset(Math.max(0, Math.floor((total - 1) / 25) * 25));
+      setOffset(Math.max(0, Math.floor((total - 1) / pageSize) * pageSize));
   }, [page?.total, offset]);
   const items = page?.items ?? [];
   const ids = items.map((order) => order.id);
   const chosen = items.filter((order) => checked.includes(order.id));
+  // Polling must never silently turn a specific selection into "claim all".
+  const changed = chosen.length !== checked.length;
   const all = items.length > 0 && chosen.length === items.length;
   function changePage(next: number) {
-    onToggle(ids, false);
+    setChecked([]);
     setOffset(next);
   }
   return (
@@ -201,123 +217,110 @@ function DriverDate({
       aria-label={`${market.name} on ${when(run.startsAt, market.timezone)}`}
     >
       <div className="driver-date-heading">
-        <div>
-          <h3>{when(run.startsAt, market.timezone)}</h3>
-          <p>
-            {page?.total ?? date.page.total}{' '}
-            {(page?.total ?? date.page.total) === 1 ? 'order' : 'orders'} ·{' '}
-            {items.length
-              ? `${offset + 1}–${offset + items.length} shown`
-              : 'No orders on this page'}
-          </p>
-          <p>
-            Delivery: {when(run.deliveryStartAt, market.timezone)} –{' '}
-            {when(run.deliveryEndAt, market.timezone)}
-          </p>
-        </div>
-        {
-          <label className="driver-select-all">
-            <input
-              type="checkbox"
-              disabled={busy}
-              checked={all}
-              ref={(element) => {
-                if (element) element.indeterminate = chosen.length > 0 && !all;
-              }}
-              onChange={(event) => onToggle(ids, event.target.checked)}
-            />
-            Select all shown orders
-          </label>
-        }
+        <h3>{windowLabel(run.startsAt, run.endsAt, market.timezone)}</h3>
+        <p>
+          Deliver{' '}
+          {windowLabel(run.deliveryStartAt, run.deliveryEndAt, market.timezone)}
+        </p>
+        <p>
+          {count(page?.total ?? date.page.total, 'order')} available
+          {page &&
+            page.total > items.length &&
+            ` · Showing ${offset + 1}–${offset + items.length}`}
+        </p>
       </div>
       {offset > 0 && pageQuery.isPending ? (
         <Loading />
       ) : offset > 0 && pageQuery.isError ? (
-        <ErrorState error={pageQuery.error} />
+        <>
+          <ErrorState error={pageQuery.error} />
+          <button onClick={() => void pageQuery.refetch()}>Retry</button>
+        </>
       ) : (
-        <div className="driver-order-list">
-          {items.map((order) => (
-            <article className="driver-order-row" key={order.id}>
-              {
+        items.length > 0 && (
+          <>
+            {changed && (
+              <p role="alert" className="shortages">
+                Some selected orders are no longer available. Review your
+                selection before claiming.
+              </p>
+            )}
+            <div className="driver-claim-bar">
+              <button
+                disabled={busy || changed}
+                onClick={() =>
+                  onClaimBatch(
+                    run.id,
+                    chosen.length ? chosen.map((order) => order.id) : ids,
+                  )
+                }
+              >
+                {changed
+                  ? 'Selection changed'
+                  : checked.length
+                    ? `Claim selected (${chosen.length})`
+                    : page?.total !== items.length
+                      ? `Claim ${items.length} shown`
+                      : items.length === 1
+                        ? 'Claim order'
+                        : `Claim all ${items.length} orders`}
+              </button>
+              {checked.length > 0 && (
+                <button
+                  className="quiet"
+                  disabled={busy}
+                  onClick={() => setChecked([])}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <label className="driver-select-all">
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={all}
+                ref={(element) => {
+                  if (element)
+                    element.indeterminate = chosen.length > 0 && !all;
+                }}
+                onChange={(event) => toggle(ids, event.target.checked)}
+              />
+              Select all shown orders
+            </label>
+            {items.map((order) => (
+              <label className="driver-order-row" key={order.id}>
                 <input
-                  className="driver-order-checkbox"
                   type="checkbox"
                   aria-label={`Select order ${order.id.slice(0, 8)}`}
                   disabled={busy}
                   checked={checked.includes(order.id)}
-                  onChange={(event) =>
-                    onToggle([order.id], event.target.checked)
-                  }
+                  onChange={(event) => toggle([order.id], event.target.checked)}
                 />
-              }
-              <div className="driver-order-summary">
-                <div className="split-line">
-                  <h4>Order {order.id.slice(0, 8)}</h4>
-                </div>
-                {order.isOwnOrder && <span className="badge">Your order</span>}
-                <p>
-                  Deliver to{' '}
+                <span>
                   <strong>
                     {order.city} {order.postalCode}
                   </strong>
-                </p>
-                <p>
-                  {order.itemCount} {order.itemCount === 1 ? 'unit' : 'units'} ·
-                  Order estimate {money(order.estimatedTotalCents)} · Delivery
-                  fee {money(order.deliveryFeeCents)}
-                </p>
-              </div>
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() => onClaim(order.id)}
-              >
-                Claim order
-              </button>
-            </article>
-          ))}
-        </div>
+                  {order.isOwnOrder && ' · Your order'}
+                  <small>
+                    #{order.id.slice(0, 8)} · {count(order.itemCount, 'unit')}
+                  </small>
+                </span>
+                <span>
+                  {money(order.estimatedTotalCents)}
+                  <small>estimate</small>
+                </span>
+              </label>
+            ))}
+          </>
+        )
       )}
-      {
-        <div className="driver-claim-bar">
-          <div>
-            <strong>{chosen.length} selected</strong>
-            <p>
-              {chosen.length
-                ? `${chosen.reduce((n, order) => n + (order.itemCount ?? 0), 0)} units · Delivery fees ${money(chosen.reduce((n, order) => n + order.deliveryFeeCents, 0))}`
-                : 'Select orders to combine your market trip.'}
-            </p>
-          </div>
-          <div className="inline-actions">
-            {chosen.length > 0 && (
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() => onToggle(ids, false)}
-              >
-                Clear selection
-              </button>
-            )}
-            <button
-              disabled={busy || !chosen.length}
-              onClick={() =>
-                onClaimBatch(
-                  run.id,
-                  chosen.map((order) => order.id),
-                )
-              }
-            >
-              Claim selected ({chosen.length})
-            </button>
-          </div>
-        </div>
-      }
       {(offset > 0 || page?.hasMore) && (
         <div className="driver-date-pagination">
           <button
             className="secondary"
             disabled={busy || offset === 0}
-            onClick={() => changePage(Math.max(0, offset - 25))}
+            onClick={() => changePage(Math.max(0, offset - pageSize))}
           >
             Previous orders
           </button>

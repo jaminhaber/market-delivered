@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { and, eq } from 'drizzle-orm';
@@ -27,57 +27,85 @@ const databaseURL =
 if (!new URL(databaseURL).pathname.endsWith('_e2e'))
   throw new Error('An isolated E2E database is required');
 
-for (const width of [402, 1440]) {
-  for (const count of [0, 1, 3]) {
+async function signUpDriver(
+  page: Page,
+  db: ReturnType<typeof createDatabase>['db'],
+  name: string,
+) {
+  const email = `driver-${randomUUID()}@example.test`;
+  const token = randomBytes(32).toString('hex');
+  await db.insert(invitations).values({
+    networkId,
+    email,
+    role: 'driver',
+    tokenHash: createHash('sha256').update(token).digest('hex'),
+    expiresAt: new Date(Date.now() + 86400000),
+  });
+  const signup = await page.request.post(origin + '/api/auth/sign-up/email', {
+    headers: { Origin: origin, 'X-Invite-Token': token },
+    data: {
+      email,
+      password: 'Driver-layout-password-123!',
+      name,
+    },
+  });
+  expect(signup.status(), await signup.text()).toBe(200);
+  const { user } = await signup.json();
+  await db
+    .insert(driverProfiles)
+    .values({
+      networkId,
+      userId: user.id,
+      status: 'approved',
+      phone: '8055550100',
+      vehicle: 'Blue hatchback',
+    })
+    .onConflictDoUpdate({
+      target: [driverProfiles.networkId, driverProfiles.userId],
+      set: {
+        status: 'approved',
+        phone: '8055550100',
+        vehicle: 'Blue hatchback',
+      },
+    });
+  await db
+    .insert(customerProfiles)
+    .values({ networkId, userId: user.id })
+    .onConflictDoNothing();
+
+  return user.id as string;
+}
+
+for (const width of [320, 402, 1440]) {
+  for (const count of width === 320 ? [3] : [0, 1, 3]) {
     test(`${width}px driver with ${count} orders`, async ({
       page,
+      browser,
     }, testInfo) => {
-      await page.setViewportSize({ width, height: width === 402 ? 874 : 1000 });
+      await page.setViewportSize({
+        width,
+        height: width === 320 ? 690 : width === 402 ? 874 : 1000,
+      });
       const { db, pool } = createDatabase(databaseURL);
-      const email = `driver-${randomUUID()}@example.test`;
-      const token = randomBytes(32).toString('hex');
+      const split = width === 320;
+      const partner = split
+        ? await browser.newPage({ viewport: { width: 320, height: 690 } })
+        : undefined;
       try {
-        await db.insert(invitations).values({
-          networkId,
-          email,
-          role: 'driver',
-          tokenHash: createHash('sha256').update(token).digest('hex'),
-          expiresAt: new Date(Date.now() + 86400000),
-        });
-        const signup = await page.request.post(
-          origin + '/api/auth/sign-up/email',
-          {
-            headers: { Origin: origin, 'X-Invite-Token': token },
-            data: {
-              email,
-              password: 'Driver-layout-password-123!',
-              name: 'Jamie Driver',
-            },
-          },
-        );
-        expect(signup.status(), await signup.text()).toBe(200);
-        const { user } = await signup.json();
-        await db
-          .insert(driverProfiles)
-          .values({
-            networkId,
-            userId: user.id,
-            status: 'approved',
-            phone: '8055550100',
-            vehicle: 'Blue hatchback',
-          })
-          .onConflictDoUpdate({
-            target: [driverProfiles.networkId, driverProfiles.userId],
-            set: {
-              status: 'approved',
-              phone: '8055550100',
-              vehicle: 'Blue hatchback',
-            },
-          });
-        await db
-          .insert(customerProfiles)
-          .values({ networkId, userId: user.id })
-          .onConflictDoNothing();
+        const driverId = await signUpDriver(page, db, 'Jamie Driver');
+        let partnerId: string | undefined;
+        if (partner) {
+          partnerId = await signUpDriver(partner, db, 'Pat Driver');
+          await db
+            .update(networkMemberships)
+            .set({ role: 'network_admin' })
+            .where(
+              and(
+                eq(networkMemberships.networkId, networkId),
+                eq(networkMemberships.userId, driverId),
+              ),
+            );
+        }
         const [market] = await db
           .insert(markets)
           .values({
@@ -188,7 +216,7 @@ for (const width of [402, 1440]) {
         await mkdir(dir, { recursive: true });
         async function capture(name: string) {
           await expect(page.locator('#driver-root')).not.toContainText(
-            'Gathering your market details',
+            'Loading your trip',
           );
           await expect(
             page.locator('#driver-root [role="alert"]:visible'),
@@ -205,7 +233,7 @@ for (const width of [402, 1440]) {
           });
           await testInfo.attach(name, { path, contentType: 'image/png' });
         }
-        await page.goto(origin + '/account');
+        await page.goto(origin + '/account#driver-profile-heading');
         const profile = page.getByRole('form', {
           name: 'Driver profile',
           exact: true,
@@ -243,7 +271,7 @@ for (const width of [402, 1440]) {
             .where(
               and(
                 eq(driverProfiles.networkId, networkId),
-                eq(driverProfiles.userId, user.id),
+                eq(driverProfiles.userId, driverId),
               ),
             );
           const denied = await page.goto(origin + '/driver');
@@ -258,14 +286,20 @@ for (const width of [402, 1440]) {
           ).toBe(403);
           return;
         }
-        await page.getByLabel('Select all shown orders').check();
-        await capture('selected');
-        await page
-          .getByRole('button', {
-            name: `Claim selected (${count})`,
-            exact: true,
-          })
-          .click();
+        if (split) {
+          await page
+            .getByRole('button', { name: 'Claim all 3 orders' })
+            .click();
+        } else {
+          await page.getByLabel('Select all shown orders').check();
+          await capture('selected');
+          await page
+            .getByRole('button', {
+              name: `Claim selected (${count})`,
+              exact: true,
+            })
+            .click();
+        }
         await expect(
           page.getByRole('button', { name: 'Start shopping', exact: true }),
         ).toBeVisible();
@@ -301,11 +335,28 @@ for (const width of [402, 1440]) {
         await page
           .getByLabel('Combined cost for Rainbow carrots')
           .fill(String(count * 5));
+        if (split) {
+          const qty = page.getByLabel('Combined quantity for Rainbow carrots');
+          await qty.clear();
+          await qty.fill('5');
+          await expect(
+            page.getByText('1 bunch short · Check split'),
+          ).toBeVisible();
+          await page.getByRole('button', { name: 'Find more orders' }).click();
+          await page.getByRole('button', { name: 'Back to my trip' }).click();
+          await expect(qty).toHaveValue('5');
+          await expect(
+            page.getByLabel('Combined cost for Rainbow carrots'),
+          ).toHaveValue('15');
+          await capture('shortage');
+        }
         await page
           .getByRole('button', { name: 'Record purchase', exact: true })
           .click();
         await expect(
-          page.getByText('Saved · ' + count * 2 + ' bunch', { exact: false }),
+          page.getByText('Saved · ' + (split ? 5 : count * 2) + ' bunch', {
+            exact: false,
+          }),
         ).toBeVisible();
         await capture('shop');
         await page.reload();
@@ -330,16 +381,90 @@ for (const width of [402, 1440]) {
         }
         await expect(
           page.getByRole('button', {
-            name: 'Collected $12.00 · Complete delivery',
+            name: 'Confirm delivery',
             exact: true,
           }),
         ).toBeVisible();
         await capture('deliver');
-        for (let index = 0; index < count; index++) {
+        if (partner && partnerId) {
+          await page.getByText('Change stop', { exact: true }).click();
+          await page
+            .getByRole('button', { name: /Sam Taylor.*140 Oak Street/ })
+            .click();
+          await page.reload();
+          await expect(page.locator('.delivery-card')).toContainText(
+            'Sam Taylor',
+          );
+          await expect(
+            page.getByRole('link', { name: 'Directions' }),
+          ).toHaveAttribute('href', /140%20Oak/);
+          await expect(
+            page.getByRole('link', { name: 'Call customer' }),
+          ).toHaveAttribute('href', 'tel:8055550142');
+          await page.getByRole('button', { name: 'Mark on the way' }).click();
+          await expect(page.locator('.delivery-card')).toContainText(
+            'On the way',
+          );
+          await page.getByRole('button', { name: 'Couldn’t deliver' }).click();
+          await expect(
+            page.getByRole('button', { name: 'Report delivery problem' }),
+          ).toBeDisabled();
+          await page
+            .getByLabel('What happened?')
+            .fill('Gate locked. Call on arrival.');
+          await page
+            .getByRole('button', { name: 'Report delivery problem' })
+            .click();
+          await expect(page.locator('.delivery-card')).toContainText(
+            'Alex Rivera',
+          );
+          await page.getByText('Hand off an order', { exact: true }).click();
+          await page
+            .getByRole('combobox', { name: 'Driver', exact: true })
+            .selectOption(partnerId);
+          await page
+            .getByRole('button', { name: 'Hand off Sam Taylor’s order' })
+            .click();
+          await capture('handoff');
+          await page
+            .getByRole('button', { name: 'Confirm handoff to Pat Driver' })
+            .click();
+          await expect(
+            page.getByText('View orders (2)', { exact: true }),
+          ).toBeVisible();
+          await partner.goto(origin + '/driver');
+          await expect(partner.locator('.delivery-card')).toContainText(
+            'Gate locked. Call on arrival.',
+          );
+          await expect(partner.locator('.delivery-card')).toContainText(
+            '$8.50',
+          );
+          await expect(partner.getByText('Hand off an order')).toHaveCount(0);
+          await partner
+            .getByRole('button', { name: 'Confirm delivery' })
+            .click();
+          await partner.getByRole('button', { name: 'Go back' }).click();
+          await expect(partner.locator('.delivery-card')).toContainText(
+            'Retry delivery',
+          );
+          await partner
+            .getByRole('button', { name: 'Confirm delivery' })
+            .click();
+          await partner
+            .getByRole('button', {
+              name: 'Collected $8.50 · Complete delivery',
+            })
+            .click();
+          await expect(
+            partner.getByRole('heading', { name: 'Trip complete' }),
+          ).toBeVisible();
+        }
+        for (let index = 0; index < (split ? 2 : count); index++) {
           const name = ['Alex Rivera', 'Morgan Lee', 'Sam Taylor'][index]!;
           await expect(
             page.getByRole('heading', { name, exact: true }),
           ).toBeVisible();
+          await page.getByRole('button', { name: 'Confirm delivery' }).click();
           await page
             .getByRole('button', {
               name: 'Collected $12.00 · Complete delivery',
@@ -352,6 +477,7 @@ for (const width of [402, 1440]) {
         ).toBeVisible();
         await capture('complete');
       } finally {
+        await partner?.close();
         await pool.end();
       }
     });

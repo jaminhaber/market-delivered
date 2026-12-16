@@ -1,5 +1,6 @@
 ---
 import { randomUUID } from 'node:crypto';
+import AccountTabs from '../components/AccountTabs.astro';
 import Button from '../components/Button.astro';
 import Site from '../layouts/Site.astro';
 import {
@@ -17,7 +18,9 @@ const pendingCookie = /^[a-f0-9-]{36}$/.test(recovery)
   ? 'pending-invitation-' + recovery
   : '';
 const pending =
-  token && pendingCookie ? Astro.cookies.get(pendingCookie)?.value : undefined;
+  (token || params.has('error')) && pendingCookie
+    ? Astro.cookies.get(pendingCookie)?.value
+    : undefined;
 const invite = params.get('invite') || pending || '';
 const inviteLink = (mode: string) =>
   '/account?mode=' +
@@ -26,14 +29,15 @@ const inviteLink = (mode: string) =>
 const setupUrl = '/account#driver-profile-heading';
 const mode = token
   ? 'reset'
-  : params.get('mode') === 'forgot'
+  : params.get('mode') === 'forgot' || params.has('error')
     ? 'forgot'
     : invite && params.get('mode') !== 'signin'
       ? 'signup'
       : 'signin';
-let error = params.has('error')
-  ? 'This email link is invalid or expired. Request a new link.'
-  : '';
+let error =
+  params.has('error') && Astro.request.method === 'GET'
+    ? 'This email link is invalid or expired. Request a new link.'
+    : '';
 let notice = '';
 let invitation: { email: string; role: string } | null = null;
 let me: Awaited<ReturnType<ReturnType<typeof marketApi>['me']['query']>> = null;
@@ -74,6 +78,10 @@ try {
       const accepted = await api.acceptInvitation.mutate({ token: invite });
       return Astro.redirect(accepted.setupRequired ? setupUrl : '/order', 303);
     }
+    if (intent === 'reset' && field('password') !== field('confirmPassword'))
+      throw new Error(
+        'The passwords don’t match. Enter the same password twice.',
+      );
     const path =
       intent === 'signout'
         ? 'sign-out'
@@ -100,7 +108,7 @@ try {
       intent === 'signout'
         ? {}
         : intent === 'forgot'
-          ? { email: field('email'), redirectTo: callback.href }
+          ? { email: me?.email ?? field('email'), redirectTo: callback.href }
           : intent === 'reset'
             ? { newPassword: field('password'), token }
             : {
@@ -129,21 +137,22 @@ try {
           result.error?.message ||
           'Unable to complete the request.',
       );
-    if (intent === 'forgot')
+    if (intent === 'forgot') {
+      if (me) return Astro.redirect('/account?sent=1#password', 303);
       notice = 'If that account exists, a password reset link has been sent.';
-    else {
+    } else {
       if (intent === 'reset' && pendingCookie)
         Astro.cookies.delete(pendingCookie, { path: '/account' });
-      const destination =
-        intent === 'signout'
-          ? '/'
-          : invite && (intent === 'signin' || intent === 'reset')
-            ? '/account?invite=' + encodeURIComponent(invite)
-            : intent === 'signup' && invitation?.role === 'driver'
-              ? setupUrl
-              : intent === 'reset' && recovery
-                ? '/account?resumeMissing=1'
-                : '/order';
+      let destination = '/order';
+      if (intent === 'signout') destination = '/';
+      else if (invite && (intent === 'signin' || intent === 'reset'))
+        destination = '/account?invite=' + encodeURIComponent(invite);
+      else if (intent === 'signup' && invitation?.role === 'driver')
+        destination = setupUrl;
+      else if (intent === 'reset')
+        destination = recovery
+          ? '/account?resumeMissing=1'
+          : '/account?saved=password#password';
       return redirectAfterAuth(response, destination);
     }
   }
@@ -185,95 +194,107 @@ const profile = me?.customer;
         joining.
       </p>
     )}
-    {params.get('saved') === '1' && (
+    {!me && params.get('saved') === 'password' && (
       <p class="shop-notice" role="status">
-        Your delivery details have been saved.
+        Your password has been reset. Sign in with your new password.
       </p>
     )}
     {me && !token ? (
       <>
-        <p>Signed in as {me.email}.</p>
+        <form method="post" action="/account" class="account-session">
+          <span>Signed in as {me.email}</span>
+          <input type="hidden" name="intent" value="signout" />
+          <button class="quiet-button">Sign out</button>
+        </form>
         {invite && (
           <form method="post">
             <input type="hidden" name="intent" value="accept" />
             <Button>Accept invitation</Button>
           </form>
         )}
-        <h2 id="delivery-profile">Where should we bring your groceries?</h2>
-        <form method="post" class="shop-form">
-          <input type="hidden" name="intent" value="profile" />
-          <label>
-            Name
-            <input name="name" required value={me.name} autocomplete="name" />
-          </label>
-          <label>
-            Phone
-            <input
-              name="phone"
-              type="tel"
-              required
-              value={profile?.phone || ''}
-              autocomplete="tel"
-            />
-          </label>
-          <label>
-            Street address
-            <input
-              name="street"
-              required
-              value={profile?.street || ''}
-              autocomplete="address-line1"
-            />
-          </label>
-          <label>
-            Apartment or unit
-            <input
-              name="unit"
-              value={profile?.unit || ''}
-              autocomplete="address-line2"
-            />
-          </label>
-          <label>
-            City
-            <input
-              name="city"
-              required
-              value={profile?.city || ''}
-              autocomplete="address-level2"
-            />
-          </label>
-          <div class="form-pair">
+        <AccountTabs driver={!!me.driver} reset={mode === 'forgot'} />
+        <section id="delivery-profile">
+          <h2>Where should we bring your groceries?</h2>
+          {params.get('saved') === '1' && (
+            <p class="shop-notice" role="status">
+              Your delivery details have been saved.
+            </p>
+          )}
+          <form method="post" action="/account" class="shop-form">
+            <input type="hidden" name="intent" value="profile" />
             <label>
-              State
+              Name
+              <input name="name" required value={me.name} autocomplete="name" />
+            </label>
+            <label>
+              Phone
               <input
-                name="region"
+                name="phone"
+                type="tel"
                 required
-                minlength="2"
-                maxlength="2"
-                value={profile?.region || 'CA'}
-                autocomplete="address-level1"
+                value={profile?.phone || ''}
+                autocomplete="tel"
               />
             </label>
             <label>
-              ZIP code
+              Street address
               <input
-                name="postalCode"
+                name="street"
                 required
-                pattern="[0-9]{5}"
-                value={profile?.postalCode || ''}
-                autocomplete="postal-code"
+                value={profile?.street || ''}
+                autocomplete="address-line1"
               />
             </label>
-          </div>
-          <label>
-            Delivery notes
-            <textarea name="deliveryNotes">{profile?.deliveryNotes || ''}</textarea>
-          </label>
-          <Button>Save delivery details</Button>
-        </form>
+            <label>
+              Apartment or unit
+              <input
+                name="unit"
+                value={profile?.unit || ''}
+                autocomplete="address-line2"
+              />
+            </label>
+            <label>
+              City
+              <input
+                name="city"
+                required
+                value={profile?.city || ''}
+                autocomplete="address-level2"
+              />
+            </label>
+            <div class="form-pair">
+              <label>
+                State
+                <input
+                  name="region"
+                  required
+                  minlength="2"
+                  maxlength="2"
+                  value={profile?.region || 'CA'}
+                  autocomplete="address-level1"
+                />
+              </label>
+              <label>
+                ZIP code
+                <input
+                  name="postalCode"
+                  required
+                  pattern="[0-9]{5}"
+                  value={profile?.postalCode || ''}
+                  autocomplete="postal-code"
+                />
+              </label>
+            </div>
+            <label>
+              Delivery notes
+              <textarea name="deliveryNotes">{profile?.deliveryNotes || ''}</textarea>
+            </label>
+            <Button>Save delivery details</Button>
+          </form>
+        </section>
         {me.driver && (
-          <section aria-labelledby="driver-profile-heading">
-            <h2 id="driver-profile-heading">Your driver profile</h2>
+          <section id="driver-profile-heading">
+            <h2>Your driver profile</h2>
             <p>Status: {me.driver.status}</p>
             {params.get('saved') === 'driver' && (
               <p class="shop-notice" role="status">
@@ -284,7 +305,12 @@ const profile = me?.customer;
               <p class="shop-notice">{me.driver.message}</p>
             )}
             {me.driver.ready && <a href="/driver">Open driver dashboard</a>}
-            <form method="post" class="shop-form" aria-label="Driver profile">
+            <form
+              method="post"
+              action={setupUrl}
+              class="shop-form"
+              aria-label="Driver profile"
+            >
               <input type="hidden" name="intent" value="driver-profile" />
               <label>
                 Driver phone
@@ -310,10 +336,29 @@ const profile = me?.customer;
             </form>
           </section>
         )}
-        <form method="post">
-          <input type="hidden" name="intent" value="signout" />
-          <button class="quiet-button">Sign out</button>
-        </form>
+        <section id="password">
+          <h2>Reset your password</h2>
+          {params.get('saved') === 'password' ? (
+            <p class="shop-notice" role="status">
+              Your password has been reset. You’re signed out on other devices.
+            </p>
+          ) : params.has('sent') ? (
+            <p class="shop-notice" role="status">
+              Check {me.email} for a link to reset your password.
+            </p>
+          ) : (
+            <p>
+              We’ll email you a link to choose a new password. Resetting it
+              signs you out on other devices.
+            </p>
+          )}
+          <form method="post" class="shop-form" action="/account#password">
+            <input type="hidden" name="intent" value="forgot" />
+            <Button>
+              {params.has('sent') ? 'Send another link' : 'Send reset link'}
+            </Button>
+          </form>
+        </section>
       </>
     ) : (
       <>
@@ -322,6 +367,16 @@ const profile = me?.customer;
             Already have an account?{' '}
             <a href={inviteLink('signin')}>Sign in to add access</a>. Otherwise,
             create a Silverstreak account below.
+          </p>
+        )}
+        {mode === 'forgot' && !notice && (
+          <p>
+            Enter your account email and we’ll send you a password reset link.
+          </p>
+        )}
+        {mode === 'reset' && (
+          <p id="password-requirements">
+            Choose a new password with 12 to 128 characters.
           </p>
         )}
         <form method="post" class="shop-form">
@@ -347,16 +402,32 @@ const profile = me?.customer;
           )}
           {mode !== 'forgot' && (
             <label>
-              Password
+              {mode === 'reset' ? 'New password' : 'Password'}
               <input
                 name="password"
                 type="password"
                 required
                 minlength={mode === 'signin' ? 1 : 12}
                 maxlength="128"
+                aria-describedby={
+                  mode === 'reset' ? 'password-requirements' : undefined
+                }
                 autocomplete={
                   mode === 'signin' ? 'current-password' : 'new-password'
                 }
+              />
+            </label>
+          )}
+          {mode === 'reset' && (
+            <label>
+              Confirm new password
+              <input
+                name="confirmPassword"
+                type="password"
+                required
+                minlength="12"
+                maxlength="128"
+                autocomplete="new-password"
               />
             </label>
           )}
@@ -371,16 +442,18 @@ const profile = me?.customer;
           </Button>
         </form>
         <div class="account-links">
-          <a
-            href={
-              invite
-                ? '/account?mode=signin&invite=' + encodeURIComponent(invite)
-                : '/account'
-            }
-          >
-            Sign in
-          </a>
-          <a href={inviteLink('forgot')}>Forgot password?</a>
+          {me ? (
+            <a href="/account">Back to account</a>
+          ) : (
+            mode !== 'signin' && (
+              <a href={invite ? inviteLink('signin') : '/account'}>Sign in</a>
+            )
+          )}
+          {mode !== 'forgot' && (
+            <a href={me ? '/account#password' : inviteLink('forgot')}>
+              {mode === 'reset' ? 'Request a new link' : 'Forgot password?'}
+            </a>
+          )}
         </div>
       </>
     )}

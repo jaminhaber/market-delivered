@@ -7,6 +7,7 @@ const storefrontProcedures = new Set([
   'me',
   'driver.workspace',
   'driver.packOrder',
+  'driver.handoff',
   'driver.completeDelivery',
   'driver.reportDeliveryIssue',
   'driver.orderGroups',

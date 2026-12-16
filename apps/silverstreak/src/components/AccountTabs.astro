@@ -1,0 +1,82 @@
+---
+interface Props {
+  driver: boolean;
+  reset: boolean;
+}
+---
+
+<div
+  class="account-tabs"
+  aria-label="Account settings"
+  data-default={Astro.props.reset ? '#password' : '#delivery-profile'}
+>
+  <a id="delivery-tab" href="#delivery-profile">
+    Delivery
+  </a>
+  {Astro.props.driver && (
+    <a id="driver-tab" href="#driver-profile-heading">
+      Driver
+    </a>
+  )}
+  <a id="password-tab" href="#password">
+    Password
+  </a>
+</div>
+
+<script>
+  // Without JavaScript the links jump to the forms on the same page.
+  const list = document.querySelector('.account-tabs');
+  if (list) {
+    list.setAttribute('role', 'tablist');
+    const defaultHash = list.getAttribute('data-default');
+    const tabs = Array.from(list.querySelectorAll('a'));
+    const panels = tabs.map((tab) => {
+      const panel = document.getElementById(tab.hash.slice(1))!;
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-controls', panel.id);
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', tab.id);
+      panel.tabIndex = 0;
+      return panel;
+    });
+
+    function select(hash: string | null) {
+      const index = tabs.findIndex((tab) => tab.hash === hash);
+      tabs.forEach((tab, i) => {
+        const active = i === Math.max(0, index);
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+        panels[i]!.hidden = !active;
+      });
+    }
+    function activate(tab: HTMLAnchorElement) {
+      select(tab.hash);
+      history.replaceState(history.state, '', tab.hash);
+      tab.focus();
+    }
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', (event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+          return;
+        event.preventDefault();
+        activate(tab);
+      });
+      tab.addEventListener('keydown', (event) => {
+        const next = {
+          ArrowLeft: tabs.at(index - 1),
+          ArrowRight: tabs[(index + 1) % tabs.length],
+          Home: tabs[0],
+          End: tabs.at(-1),
+          ' ': tab,
+        }[event.key];
+        if (!next) return;
+        event.preventDefault();
+        activate(next);
+      });
+    });
+    select(location.hash || defaultHash);
+    window.addEventListener('hashchange', () =>
+      select(location.hash || defaultHash),
+    );
+  }
+</script>

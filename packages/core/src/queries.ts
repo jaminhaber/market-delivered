@@ -597,6 +597,36 @@ export async function driverShoppingList(
           ),
         )
         .orderBy(asc(s.orderItems.name), asc(s.orderItems.id));
+      // The first failure after dispatch holds the reason. Later events
+      // (for example a handoff) can carry the same status with a different note.
+      const failedIds = assigned
+        .filter((order) => order.status === 'delivery_failed')
+        .map((order) => order.id);
+      const attempts = failedIds.length
+        ? await tx
+            .selectDistinctOn([s.orderEvents.orderId], {
+              orderId: s.orderEvents.orderId,
+              note: s.orderEvents.note,
+            })
+            .from(s.orderEvents)
+            .where(
+              s.networkWhere(
+                tx,
+                s.orderEvents,
+                and(
+                  inArray(s.orderEvents.orderId, failedIds),
+                  eq(s.orderEvents.status, 'delivery_failed'),
+                  sql`${s.orderEvents.createdAt} >= (
+                    select max(dispatch.created_at) from ${s.orderEvents} dispatch
+                    where dispatch.order_id = ${s.orderEvents.orderId}
+                      and dispatch.network_id = ${s.orderEvents.networkId}
+                      and dispatch.status = 'out_for_delivery'
+                  )`,
+                ),
+              ),
+            )
+            .orderBy(s.orderEvents.orderId, asc(s.orderEvents.createdAt))
+        : [];
       const orders = assigned.map((order) => ({
         id: order.id,
         isOwnOrder: order.customerId === actor.id,
@@ -604,9 +634,13 @@ export async function driverShoppingList(
         address: order.address,
         phone: order.phone,
         deliveryNotes: order.deliveryNotes,
+        lastAttempt:
+          attempts.find((attempt) => attempt.orderId === order.id)?.note ??
+          null,
         status: order.status,
         actualTotalCents: order.actualTotalCents,
         cashCollectedCents: order.cashCollectedCents,
+        cashRecordedAt: order.cashRecordedAt,
         cashNote: order.cashNote,
         items: rows
           .filter((row) => row.item.orderId === order.id)
@@ -823,10 +857,47 @@ export async function driverWorkspace(
         trip.run.startsAt <= new Date() &&
         trip.run.endsAt > new Date() &&
         trip.run.status !== 'cancelled';
+      const [available] =
+        trip.run.status === 'scheduled' && trip.run.endsAt > new Date()
+          ? await tx
+              .select({ count: sql<number>`count(*)::int` })
+              .from(s.orders)
+              .where(
+                s.networkWhere(
+                  tx,
+                  s.orders,
+                  and(
+                    eq(s.orders.runId, selected),
+                    eq(s.orders.status, 'placed'),
+                    sql`${s.orders.driverId} is null`,
+                  ),
+                ),
+              )
+          : [];
+      const teammates = actor.admin
+        ? (
+            await tx
+              .select({ profile: s.driverProfiles, name: s.user.name })
+              .from(s.driverProfiles)
+              .innerJoin(s.user, eq(s.user.id, s.driverProfiles.userId))
+              .where(
+                s.networkWhere(
+                  tx,
+                  s.driverProfiles,
+                  sql`${s.driverProfiles.userId} <> ${actor.id}`,
+                ),
+              )
+              .orderBy(asc(s.user.name))
+          )
+            .filter((row) => driverSetup(row.profile).ready)
+            .map((row) => ({ id: row.profile.userId, name: row.name }))
+        : [];
       return {
         trips,
         trip: {
           ...trip,
+          availableCount: available?.count ?? 0,
+          teammates,
           progress: {
             step,
             ordersTotal: trip.orders.length,

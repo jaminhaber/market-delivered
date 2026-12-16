@@ -45,6 +45,8 @@ database, `.env` configuration, or sign-in.
 - `/api/inventory`: public JSON with `runs` and `inventory` for Silverstreak's
   open market dates, including prices, images, and available quantities.
 - `/orders`: customer order history and eligible cancellation.
+- `/driver`: approved drivers claim a market date, shop, pack and deliver.
+  See [the two-driver walkthrough](../../docs/workflows.md#shopping-together-and-splitting-deliveries).
 - `/admin` and `/admin/[section]`: business administration pages.
 - `/mcp`: assistant setup instructions for Silverstreak.
 - `/api/mcp`: Bearer-authenticated MCP proxy restricted to Silverstreak's network.
@@ -54,8 +56,7 @@ database, `.env` configuration, or sign-in.
 The homepage/about page work without an API. Account/order pages require a
 configured network and API. The API computes prices, reserves stock, enforces
 cutoffs/membership, and records immutable snapshots. Payment remains cash on
-delivery. Operations and driver capabilities are available through the API/MCP,
-not the retired shared frontend.
+delivery. Drivers work in Silverstreak. MCP order inspection is read-only.
 
 The proxy/client always supplies the configured network ID. Incoming headers,
 forms, and query strings cannot select another business. Session cookies stay on

@@ -271,7 +271,7 @@ async function repeatInventory(
     },
   });
 }
-async function purchaseVersion(tx: Tx, previous: Date[]) {
+async function nextRecordVersion(tx: Tx, previous: Date[]) {
   // JSON/JavaScript timestamps have millisecond precision; every write advances it.
   const now = await clock(tx);
   return new Date(Math.max(+now, ...previous.map((value) => +value + 1)));
@@ -1179,10 +1179,24 @@ export function operations(db: s.Database, actor: Actor) {
         return driver;
       });
     },
-    async assignDriver(input: { orderId: string; driverId: string | null }) {
+    async assignDriver(input: {
+      orderId: string;
+      driverId: string | null;
+      handoff?: boolean;
+    }) {
       admin();
       return db.transaction(async (tx) => {
         const { order, run } = await lockOrder(tx, input.orderId);
+        if (input.handoff) {
+          await driverCheck(tx, actor);
+          ensure(
+            order.driverId === actor.id &&
+              input.driverId &&
+              input.driverId !== actor.id,
+            'Assignment changed. Refresh before handing off this order.',
+            'CONFLICT',
+          );
+        }
         ensure(
           [
             'placed',
@@ -1679,7 +1693,7 @@ export function operations(db: s.Database, actor: Actor) {
             a.id.localeCompare(b.id),
         );
         let cumulative = 0;
-        const now = await purchaseVersion(
+        const now = await nextRecordVersion(
           tx,
           existing.map((purchase) => purchase.updatedAt),
         );
@@ -1841,6 +1855,7 @@ export function operations(db: s.Database, actor: Actor) {
     async completeDelivery(input: {
       orderId: string;
       expectedTotalCents: number;
+      expectedCashRecordedAt?: string | null;
       amountCents: number;
       note: string;
     }) {
@@ -1878,26 +1893,6 @@ export function operations(db: s.Database, actor: Actor) {
           'Finish shopping before delivering this order',
           'CONFLICT',
         );
-        const unpacked = await tx
-          .select({ id: s.orderItems.id })
-          .from(s.orderItems)
-          .where(
-            s.networkWhere(
-              tx,
-              s.orderItems,
-              and(
-                eq(s.orderItems.orderId, order.id),
-                gt(s.orderItems.fulfilledQuantity, 0),
-                sql`${s.orderItems.packedAt} IS NULL`,
-              ),
-            ),
-          )
-          .limit(1);
-        ensure(
-          !unpacked.length,
-          'Pack the customer’s bag before completing delivery',
-          'CONFLICT',
-        );
         ensure(
           input.amountCents === order.actualTotalCents ||
             input.note.trim().length > 0,
@@ -1912,6 +1907,7 @@ export function operations(db: s.Database, actor: Actor) {
           });
         await ops.recordCash({
           orderId: order.id,
+          expectedCashRecordedAt: input.expectedCashRecordedAt,
           amountCents: input.amountCents,
           note: input.note,
         });
@@ -2036,7 +2032,7 @@ export function operations(db: s.Database, actor: Actor) {
               eq(s.purchases.orderItemId, item.id),
             ),
           );
-        const updatedAt = await purchaseVersion(
+        const updatedAt = await nextRecordVersion(
           tx,
           previous ? [previous.updatedAt] : [],
         );
@@ -2085,6 +2081,7 @@ export function operations(db: s.Database, actor: Actor) {
     },
     async recordCash(input: {
       orderId: string;
+      expectedCashRecordedAt?: string | null;
       amountCents: number;
       note: string;
     }) {
@@ -2128,11 +2125,37 @@ export function operations(db: s.Database, actor: Actor) {
           input.amountCents <= order.actualTotalCents,
           'Cash recorded cannot exceed the order total',
         );
+        if (
+          order.cashRecordedAt &&
+          order.cashCollectedCents === input.amountCents &&
+          order.cashNote === input.note
+        )
+          return { success: true };
+        const version = order.cashRecordedAt?.toISOString() ?? null;
+        ensure(
+          input.expectedCashRecordedAt === undefined ||
+            input.expectedCashRecordedAt === version,
+          'Cash changed on another device. Check the new balance before saving.',
+          'CONFLICT',
+        );
+        ensure(
+          input.amountCents >= order.cashCollectedCents ||
+            input.expectedCashRecordedAt === version,
+          'Review the latest cash record before lowering the amount.',
+          'CONFLICT',
+        );
+        ensure(
+          input.amountCents === order.actualTotalCents || input.note.trim(),
+          'Add a note when cash is not collected in full',
+        );
         await tx
           .update(s.orders)
           .set({
             cashCollectedCents: input.amountCents,
-            cashRecordedAt: new Date(),
+            cashRecordedAt: await nextRecordVersion(
+              tx,
+              order.cashRecordedAt ? [order.cashRecordedAt] : [],
+            ),
             cashRecordedBy: actor.id,
             cashNote: input.note,
           })
@@ -2185,6 +2208,34 @@ export function operations(db: s.Database, actor: Actor) {
           input.status !== 'delivery_failed' || input.note.trim().length > 0,
           'Please give a reason for the failed delivery',
         );
+        // The per-stop endpoint and the combined completion must agree.
+        if (input.status === 'delivered') {
+          ensure(
+            order!.cashRecordedAt,
+            'Record cash before completing delivery',
+            'CONFLICT',
+          );
+          const unpacked = await tx
+            .select({ id: s.orderItems.id })
+            .from(s.orderItems)
+            .where(
+              s.networkWhere(
+                tx,
+                s.orderItems,
+                and(
+                  eq(s.orderItems.orderId, order!.id),
+                  gt(s.orderItems.fulfilledQuantity, 0),
+                  sql`${s.orderItems.packedAt} IS NULL`,
+                ),
+              ),
+            )
+            .limit(1);
+          ensure(
+            !unpacked.length,
+            'Pack the customer’s bag before completing delivery',
+            'CONFLICT',
+          );
+        }
         await tx
           .update(s.orders)
           .set({

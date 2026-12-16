@@ -1217,6 +1217,10 @@ test('existing customers add driver access, finish setup and retain suspensions'
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Accept invitation' }).click();
   await expect(page).toHaveURL(/account#driver-profile-heading/);
+  await expect(page.getByRole('tab', { name: 'Driver' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   await page.goto(silverOrigin + '/driver');
   await expect(
     page.getByText(/Add your driver phone number and vehicle/),
@@ -1261,27 +1265,9 @@ test('existing customers add driver access, finish setup and retain suspensions'
   expect(current.customer).toBeTruthy();
 });
 
-test('password recovery resumes a pending invitation before granting access', async ({
-  page,
-}) => {
-  const email = `recover-${randomUUID()}@example.test`;
-  const person = await bootstrapGlobalAdmin(db, email, password);
-  await db.delete(userRoles).where(eq(userRoles.userId, person.id));
-  const invite = await invitation(email, silverId, 'driver');
-  await page.goto(silverOrigin + '/account?invite=' + invite);
-  await page.getByRole('link', { name: 'Forgot password?' }).click();
-  await page.getByRole('button', { name: 'Send reset link' }).click();
-  await expect(page.getByRole('status')).toContainText(
-    'a password reset link has been sent',
-  );
-  const pending = (
-    await page.context().cookies(silverOrigin + '/account')
-  ).find((cookie) => cookie.name.startsWith('pending-invitation-'))!;
-  expect(pending.httpOnly).toBe(true);
-  expect(pending.path).toBe('/account');
-
-  // Capture a real callback for this browser's resume ID through a local mail
-  // stub. The standalone storefront test server has no email provider.
+// The storefront test server has no mail provider. Capture a real reset
+// callback through a local mail stub using the same auth scope and database.
+async function resetLink(email: string, redirectTo: string, invite?: string) {
   const { createAuth } = await import('@market/core/auth');
   const auth = createAuth(db, {
     secret: randomBytes(32).toString('hex'),
@@ -1301,17 +1287,13 @@ test('password recovery resumes a pending invitation before granting access', as
       link = JSON.parse(String(options?.body)).text.split('\n\n')[1];
       return Response.json({ id: randomUUID() });
     };
-    const redirectTo =
-      silverOrigin +
-      '/account?resume=' +
-      pending.name.slice('pending-invitation-'.length);
     const sent = await auth.handler(
       new Request(silverOrigin + '/api/auth/request-password-reset', {
         method: 'POST',
         headers: {
           origin: silverOrigin,
           'content-type': 'application/json',
-          'x-invite-token': invite,
+          ...(invite ? { 'x-invite-token': invite } : {}),
           'x-md-client-ip': '192.0.2.79',
         },
         body: JSON.stringify({ email, redirectTo }),
@@ -1321,9 +1303,100 @@ test('password recovery resumes a pending invitation before granting access', as
   } finally {
     globalThis.fetch = originalFetch;
   }
+  expect(link).toBeTruthy();
+  return link;
+}
+
+test('Silverstreak account tabs preserve edits and let a customer reset their password', async ({
+  page,
+}) => {
+  const email = `shopper-${randomUUID()}@example.test`;
+  const signup = await page.request.post(
+    silverOrigin + '/api/auth/sign-up/email',
+    {
+      headers: {
+        Origin: silverOrigin,
+        'x-invite-token': await invitation(email),
+      },
+      data: { email, password, name: 'Silver Shopper' },
+    },
+  );
+  expect(signup.status()).toBe(200);
+  await page.goto(silverOrigin + '/account');
+  const delivery = page.getByRole('tab', { name: 'Delivery' });
+  const security = page.getByRole('tab', { name: 'Password' });
+  await expect(page.getByRole('tab', { name: 'Driver' })).toHaveCount(0);
+  await expect(delivery).toHaveAttribute('aria-selected', 'true');
+  const street = page.getByLabel('Street address');
+  await street.fill('25 Main Street');
+  await delivery.press('ArrowRight');
+  await expect(security).toBeFocused();
+  await expect(street).toBeHidden();
+  await security.press('Home');
+  await expect(street).toHaveValue('25 Main Street');
+  await security.click();
+  await page.reload();
+  await expect(security).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Send reset link' }).click();
+  await expect(page.getByRole('status')).toContainText(email);
+  await expect(
+    page.getByRole('button', { name: 'Send another link' }),
+  ).toBeVisible();
+
+  const link = await resetLink(email, silverOrigin + '/account');
+  await page.goto(link);
+  const newPassword = password + '!';
+  const submit = page.getByRole('button', { name: 'Reset password' });
+  const fill = async (confirm: string) => {
+    await page.getByLabel('New password', { exact: true }).fill(newPassword);
+    await page.getByLabel('Confirm new password').fill(confirm);
+    await submit.click();
+  };
+  await fill(password);
+  await expect(page.getByRole('alert')).toContainText('don’t match');
+  await fill(newPassword);
+  await expect(page.getByRole('status')).toContainText(
+    'Your password has been reset',
+  );
+  await expect(security).toHaveAttribute('aria-selected', 'true');
+  await page.goto(link);
+  await expect(page.getByRole('alert')).toContainText('invalid or expired');
+  await expect(security).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.goto(silverOrigin + '/account');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(newPassword);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).toHaveURL(silverOrigin + '/order');
+});
+
+test('password recovery resumes a pending invitation before granting access', async ({
+  page,
+}) => {
+  const email = `recover-${randomUUID()}@example.test`;
+  const person = await bootstrapGlobalAdmin(db, email, password);
+  await db.delete(userRoles).where(eq(userRoles.userId, person.id));
+  const invite = await invitation(email, silverId, 'driver');
+  await page.goto(silverOrigin + '/account?invite=' + invite);
+  await page.getByRole('link', { name: 'Forgot password?' }).click();
+  await page.getByRole('button', { name: 'Send reset link' }).click();
+  await expect(page.getByRole('status')).toContainText(
+    'a password reset link has been sent',
+  );
+  const pending = (
+    await page.context().cookies(silverOrigin + '/account')
+  ).find((cookie) => cookie.name.startsWith('pending-invitation-'))!;
+  expect(pending.httpOnly).toBe(true);
+  expect(pending.path).toBe('/account');
+  const redirectTo =
+    silverOrigin +
+    '/account?resume=' +
+    pending.name.slice('pending-invitation-'.length);
+  const link = await resetLink(email, redirectTo, invite);
   expect(link).not.toContain(invite);
   await page.goto(link);
-  await page.getByLabel('Password', { exact: true }).fill(password + '!');
+  await page.getByLabel('New password', { exact: true }).fill(password + '!');
+  await page.getByLabel('Confirm new password').fill(password + '!');
   await page.getByRole('button', { name: 'Reset password' }).click();
   await expect(page).toHaveURL(silverOrigin + '/account?invite=' + invite);
   const membership = () =>

@@ -57,6 +57,37 @@ phone, notes, and cash due. **View orders** contains the individual order detail
 another active market date to choose. Driver phone and vehicle are editable in
 the account page.
 
+### Shopping together and splitting deliveries
+
+1. Both drivers sign in with their own approved profiles. The person assigning
+   bags needs Silverstreak administrator access. If neither driver has that
+   access, each can claim their own orders before shopping.
+2. One driver opens **Find orders** and claims the date for a combined list.
+   For more than 100 orders, claim each batch and check the unclaimed count.
+   Use **View orders** to release individual orders before starting. Start
+   shopping while the market is open, before unstarted orders expire.
+3. Use one phone to record the combined quantity and total vendor cost per
+   product. During a shortage, review the suggested split across customers.
+   Mark sold-out products **Unavailable**. Check the shortage summary before
+   **Finish shopping** locks the quantities and calculates customer totals.
+4. Label each bag with the customer name and short order number. Confirm each
+   bag against its list, then tap **Bag packed**. To correct a packed item
+   before departure, uncheck it in **View orders** and repack it.
+5. Use **Hand off an order** to choose the other driver and confirm each transfer.
+   Match the bag number and address on the receiving phone. Open **Driver**
+   or wait for the next refresh. Each driver sees their own assigned stops.
+6. **Change stop** lists addresses. **Mark on the way** updates the order
+   status. Use **Directions** and **Call customer** as needed. Confirm the
+   customer and cash when the bag is delivered. For a missed stop, use
+   **Couldn’t deliver** and leave a reason. The order stays open for a retry.
+
+Changes require a connection. If a save is interrupted, check the refreshed
+trip before repeating it. Saved progress follows the driver account. Draft
+purchase fields survive a round trip to **Find more orders** in the same
+workspace, but a full page reload discards unsaved edits.
+
+### Driver API
+
 The driver API uses these trip-level procedures (amounts are integer cents):
 
 - `driver.workspace({ runId? })` returns `{ trips, trip }`. Without a run ID it
@@ -71,6 +102,9 @@ The driver API uses these trip-level procedures (amounts are integer cents):
   mutations recheck their rules inside transactions.
 - `driver.packOrder({ orderId })` confirms the whole bag in one transaction.
   Repeating it leaves already packed items unchanged.
+- `driver.handoff({ orderId, driverId })` uses the existing administrator
+  assignment rules and checks the sender still owns the order under lock.
+  The receiving driver must be approved and ready in the same network.
 - `driver.completeDelivery({ orderId, expectedTotalCents, amountCents, note })`
   records cash and completes delivery together. The bag must be packed, the total
   must still match, and a cash shortfall needs a note. Repeating an identical
@@ -78,6 +112,12 @@ The driver API uses these trip-level procedures (amounts are integer cents):
 - `driver.reportDeliveryIssue({ orderId, note })` records a failed delivery in
   one transaction. Delivered orders with unpaid cash stay active until settled
   with `orders.recordCash`.
+
+The workspace supplies `cashRecordedAt` for each order. The driver UI sends
+that value as `expectedCashRecordedAt` on completion or cash updates so stale
+forms cannot overwrite a newer collection. Lowering an amount requires the
+current version and a note. The per-order delivery endpoint also checks the
+bag and recorded cash before marking the order delivered.
 
 Existing per-order, batch shopping, allocation, and packing procedures remain
 available. The trip shopping list includes every assigned order for the market

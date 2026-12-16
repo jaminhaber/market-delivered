@@ -105,9 +105,11 @@ function workspace(scenario: DriverScenario): Workspace {
     address: '42 Example Lane, Oak Grove',
     phone: '555-0100',
     deliveryNotes: 'Leave the bag by the front gate.',
+    lastAttempt: null,
     status: shopping ? 'shopping' : 'ready',
     actualTotalCents: shopping ? null : 1400,
     cashCollectedCents: 0,
+    cashRecordedAt: null,
     cashNote: '',
     items: [item],
   };
@@ -117,6 +119,8 @@ function workspace(scenario: DriverScenario): Workspace {
       market,
       run,
       orders: [order],
+      availableCount: 0,
+      teammates: [],
       vendors: [
         {
           ...farm,

@@ -12,9 +12,12 @@ interface Props {
 }
 
 const { home = false, profile } = Astro.props;
+const driver = Astro.url.pathname.replace(/\/$/, '') === '/driver';
 ---
 
-<header class:list={['masthead', { 'home-profile': home }]}>
+<header
+  class:list={['masthead', { 'home-profile': home, 'driver-header': driver }]}
+>
   {home ? (
     profile ? (
       <ProfileMenu
@@ -115,5 +118,34 @@ const { home = false, profile } = Astro.props;
   .home-login:hover {
     text-decoration: underline;
     text-underline-offset: 5px;
+  }
+  .driver-header {
+    width: min(100%, 760px);
+    margin-inline: auto;
+    padding: 14px 0;
+    gap: 12px;
+    flex-direction: row;
+    justify-content: space-between;
+    border-bottom: 1px solid rgb(75 44 30 / 22%);
+  }
+  .driver-header .home-link {
+    width: min(42vw, 175px);
+    flex: none;
+  }
+  .driver-header nav {
+    justify-content: end;
+    font: 600 14px var(--font-avenir);
+    letter-spacing: normal;
+    text-transform: none;
+    min-width: 0;
+  }
+  .driver-header :global(.profile-menu summary) {
+    padding-block: 12px;
+  }
+  @media (max-width: 680px) {
+    .driver-header nav > a[href='/order'],
+    .driver-header nav > a[href='/about'] {
+      display: none;
+    }
   }
 </style>
