@@ -1,3 +1,5 @@
+@import '@market/admin/auth-form.css';
+
 @font-face {
   font-family: 'Ratoon Land';
   src: url('/fonts/Ratoon%20Land.ttf?v=2') format('truetype');
@@ -411,8 +413,7 @@ h1 em {
   color: #772f23;
   border-color: #772f23;
 }
-.shop-links,
-.account-links {
+.shop-links {
   display: flex;
   flex-wrap: wrap;
   gap: 24px;
@@ -460,6 +461,47 @@ h1 em {
 }
 .account-content > h1 {
   text-align: center;
+}
+.shop-page.auth-panel,
+.shop-page:has(.auth-panel) {
+  padding-top: clamp(2.75rem, 7svh, 4.5rem);
+}
+.auth-panel {
+  --auth-green: var(--brand-green-hover);
+  --auth-action: var(--brand-green);
+  --auth-hover: var(--brand-green-hover);
+  --auth-surface: rgb(255 250 238 / 52%);
+  --auth-border: rgb(75 44 30 / 53%);
+  --auth-radius: 0.375rem;
+  --letter-spacing: normal;
+  width: 100%;
+  max-width: 26rem;
+  margin-inline: auto;
+  font-family: var(--font-avenir);
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.auth-panel > h1 {
+  margin: 0 0 1.75rem;
+  font-family: 'Ratoon Land', var(--font-avenir);
+  font-size: clamp(2rem, 5vw, 2.5rem);
+  letter-spacing: 0.035em;
+  text-align: center;
+  text-wrap: balance;
+}
+.auth-panel > p {
+  text-align: center;
+  font-size: 1rem;
+  text-wrap: pretty;
+}
+.auth-panel h1 + p {
+  margin-top: -0.75rem;
+}
+.auth-panel .auth-form > button {
+  text-transform: uppercase;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
 }
 .account-session {
   display: flex;

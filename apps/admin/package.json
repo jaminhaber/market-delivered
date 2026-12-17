@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./oauth": "./src/OAuthConsent.tsx",
+    "./auth-form.css": "./src/auth-form.css",
     "./api": "./src/api.ts"
   },
   "scripts": {

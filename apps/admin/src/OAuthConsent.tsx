@@ -189,18 +189,28 @@ export function OAuthPage({ tenantName }: { tenantName?: string } = {}) {
     retry: false,
   });
   const [error, setError] = useState<unknown>(null);
+  if (
+    brand &&
+    !tenant.isError &&
+    identity.isSuccess &&
+    (!identity.data || location.pathname === oauthPagePath('login'))
+  ) {
+    return (
+      <main className="account-page">
+        <AuthForm oauth brand={brand} />
+      </main>
+    );
+  }
   return (
     <main className="account-page">
       <Panel title={brand || 'Assistant connections'}>
         {error != null && <ErrorState error={error} />}
         {tenant.isError ? (
           <ErrorState error={tenant.error} />
-        ) : !brand || identity.isPending ? (
-          <Loading />
         ) : identity.isError ? (
           <ErrorState error={identity.error} />
-        ) : !identity.data || location.pathname === oauthPagePath('login') ? (
-          <AuthForm oauth brand={brand} />
+        ) : !brand || !identity.data ? (
+          <Loading />
         ) : location.pathname === oauthPagePath('authorize') ? (
           <OAuthConsent networkName={identity.data.connection.network?.name} />
         ) : (

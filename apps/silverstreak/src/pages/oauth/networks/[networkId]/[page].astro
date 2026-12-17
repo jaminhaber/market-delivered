@@ -21,7 +21,8 @@ Astro.response.headers.set('Content-Security-Policy', "frame-ancestors 'none'");
   import '../../../../assistant';
 </script>
 <style is:global>
-  #assistant-root :is(.panel, form, label, .mcp-setup, .mcp-choices) {
+  #assistant-root .panel,
+  #assistant-root .panel :is(form, label, .mcp-setup, .mcp-choices) {
     display: grid;
     gap: 1rem;
   }
@@ -29,19 +30,19 @@ Astro.response.headers.set('Content-Security-Policy', "frame-ancestors 'none'");
     max-width: 42rem;
     margin: auto;
   }
-  #assistant-root :is(input, button, select) {
+  #assistant-root .panel :is(input, button, select) {
     font: inherit;
     padding: 0.65rem;
     border-radius: 0.4rem;
     border: 1px solid currentColor;
     max-width: 100%;
   }
-  #assistant-root button {
+  #assistant-root .panel button {
     background: var(--brand-green);
     color: white;
     cursor: pointer;
   }
-  #assistant-root button.secondary {
+  #assistant-root .panel button.secondary {
     background: transparent;
     color: inherit;
   }

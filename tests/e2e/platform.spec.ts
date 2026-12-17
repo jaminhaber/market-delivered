@@ -797,6 +797,33 @@ test('Silverstreak publishes its own contact address', async ({ page }) => {
   ).toHaveAttribute('href', 'mailto:' + address);
 });
 
+test('all sign-in pages can show and hide the entered password without submitting', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 750 });
+  for (const url of [
+    adminOrigin + '/',
+    adminOrigin + '/oauth/login',
+    silverOrigin + '/account',
+    silverOrigin + `/oauth/networks/${silverId}/login`,
+  ]) {
+    await test.step(url, async () => {
+      await page.goto(url);
+      await page.getByLabel('Email', { exact: true }).fill(email);
+      const input = page.getByLabel('Password', { exact: true });
+      await expect(input).toHaveAttribute('type', 'password');
+      await input.fill(password);
+      await page.getByRole('button', { name: 'Show password' }).click();
+      await expect(input).toHaveAttribute('type', 'text');
+      await expect(input).toHaveValue(password);
+      await page.getByRole('button', { name: 'Hide password' }).press('Space');
+      await expect(input).toHaveAttribute('type', 'password');
+      await expect(input).toHaveValue(password);
+      await expect(page).toHaveURL(url);
+    });
+  }
+});
+
 test('administrator dashboard opens on networks and keeps assistant setup separate', async ({
   page,
 }) => {
@@ -1345,6 +1372,15 @@ test('Silverstreak account tabs preserve edits and let a customer reset their pa
 
   const link = await resetLink(email, silverOrigin + '/account');
   await page.goto(link);
+  await page.getByRole('button', { name: 'Show new password' }).click();
+  await expect(
+    page.getByLabel('New password', { exact: true }),
+  ).toHaveAttribute('type', 'text');
+  await expect(page.getByLabel('Confirm new password')).toHaveAttribute(
+    'type',
+    'password',
+  );
+  await page.getByRole('button', { name: 'Hide new password' }).click();
   const newPassword = password + '!';
   const submit = page.getByRole('button', { name: 'Reset password' });
   const fill = async (confirm: string) => {

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { authClient as adminClient, oauthClient, oauthPagePath } from './auth';
-import { Panel, useAction } from './ui';
+import { useAction } from './ui';
 
 export function AuthForm({
   oauth = false,
@@ -31,6 +32,9 @@ export function AuthForm({
   );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const visibilityAction = passwordVisible ? 'Hide' : 'Show';
+  const VisibilityIcon = passwordVisible ? EyeOff : Eye;
   const [needsVerification, setNeedsVerification] = useState(false);
   const { act, busy, notice } = useAction();
 
@@ -69,26 +73,30 @@ export function AuthForm({
   function backToSignIn() {
     history.replaceState(null, '', returnTo);
     setPassword('');
+    setPasswordVisible(false);
     setNeedsVerification(false);
     setMode('signin');
   }
 
   return (
-    <Panel
-      title={
-        mode === 'signin'
+    <section className="auth-panel">
+      <h1>
+        {mode === 'signin'
           ? oauth
             ? `Sign in to ${brand}`
             : 'Administrator sign in'
           : mode === 'forgot'
             ? 'Reset your password'
-            : 'Choose a new password'
-      }
-    >
+            : 'Choose a new password'}
+      </h1>
       <p>
-        {oauth
-          ? `Sign in with your existing ${brand} account.`
-          : 'Sign in with your Market Delivered global administrator account.'}
+        {mode === 'forgot'
+          ? 'Enter your account email and we’ll send you a password reset link.'
+          : mode === 'reset'
+            ? 'Choose a new password with 12 to 128 characters.'
+            : oauth
+              ? 'Connect your assistant using your existing account.'
+              : 'Use your Market Delivered global administrator account.'}
       </p>
       {notice}
       {params.has('error') && (
@@ -96,7 +104,7 @@ export function AuthForm({
           This email link is invalid or expired. Request a new link.
         </p>
       )}
-      <form className="form-stack" onSubmit={submit}>
+      <form className="auth-form" onSubmit={submit}>
         {mode !== 'reset' && (
           <label>
             Email
@@ -110,22 +118,41 @@ export function AuthForm({
           </label>
         )}
         {mode !== 'forgot' && (
-          <label>
-            Password
-            <input
-              type="password"
-              required
-              minLength={mode === 'reset' ? 12 : 1}
-              maxLength={128}
-              autoComplete={
-                mode === 'signin' ? 'current-password' : 'new-password'
-              }
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-          </label>
+          <div className="password-field">
+            <label htmlFor="account-password">Password</label>
+            <div className="password-input">
+              <input
+                id="account-password"
+                type={passwordVisible ? 'text' : 'password'}
+                required
+                minLength={mode === 'reset' ? 12 : 1}
+                maxLength={128}
+                autoComplete={
+                  mode === 'signin' ? 'current-password' : 'new-password'
+                }
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+              <button
+                type="button"
+                aria-controls="account-password"
+                aria-label={`${visibilityAction} password`}
+                onClick={() => setPasswordVisible((visible) => !visible)}
+              >
+                <VisibilityIcon
+                  size={18}
+                  strokeWidth={1.7}
+                  aria-hidden="true"
+                />
+                {visibilityAction}
+              </button>
+            </div>
+          </div>
         )}
-        <button disabled={busy}>
+        <button type="submit" disabled={busy}>
           {mode === 'signin'
             ? 'Sign in'
             : mode === 'forgot'
@@ -133,10 +160,9 @@ export function AuthForm({
               : 'Reset password'}
         </button>
       </form>
-      <div className="inline-actions">
+      <div className="auth-links">
         {mode === 'signin' ? (
           <button
-            className="secondary"
             disabled={busy}
             onClick={() => {
               setPassword('');
@@ -146,13 +172,12 @@ export function AuthForm({
             Forgot password?
           </button>
         ) : (
-          <button className="secondary" disabled={busy} onClick={backToSignIn}>
+          <button disabled={busy} onClick={backToSignIn}>
             Back to sign in
           </button>
         )}
         {mode === 'signin' && needsVerification && (
           <button
-            className="secondary"
             disabled={busy || !email}
             onClick={() =>
               void act(async () => {
@@ -168,6 +193,6 @@ export function AuthForm({
           </button>
         )}
       </div>
-    </Panel>
+    </section>
   );
 }

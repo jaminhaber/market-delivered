@@ -1,3 +1,5 @@
+@import './auth-form.css';
+
 :root {
   font-family:
     system-ui,
@@ -207,6 +209,32 @@ main {
   width: min(100%, 460px);
   margin: 3rem auto;
 }
+main.account-page:has(.auth-panel) {
+  width: min(100% - 2rem, 460px);
+}
+.auth-panel {
+  --auth-green: #2d513c;
+  --auth-hover: #23402f;
+  --auth-surface: #fbfcfa;
+  --auth-border: #a2b3a6;
+  --auth-radius: 0.55rem;
+  padding: clamp(1.25rem, 4vw, 2.25rem);
+  background: white;
+  border: 1px solid #dce3dc;
+  border-radius: 1rem;
+  box-shadow: 0 10px 32px rgb(37 55 44 / 6%);
+}
+.auth-panel h1 {
+  margin: 0;
+  font-size: clamp(1.4rem, 4vw, 1.75rem);
+  text-wrap: balance;
+}
+.auth-panel h1 + p {
+  margin: 0.625rem 0 0;
+  color: #506156;
+  font-size: 0.9375rem;
+  text-wrap: pretty;
+}
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -221,14 +249,6 @@ main {
   border: 1px solid #dce3dc;
   border-radius: 10px;
   padding: clamp(1.2rem, 3vw, 2rem);
-}
-.form-stack {
-  display: grid;
-  gap: 1rem;
-  margin: 1.5rem 0;
-}
-.form-stack > button {
-  justify-self: start;
 }
 .inline-actions {
   display: flex;

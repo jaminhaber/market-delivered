@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import AccountTabs from '../components/AccountTabs.astro';
 import Button from '../components/Button.astro';
+import PasswordField from '../components/PasswordField.astro';
 import Site from '../layouts/Site.astro';
 import {
   marketApi,
@@ -163,7 +164,13 @@ const profile = me?.customer;
 ---
 
 <Site title="Your account — Silverstreak">
-  <section class="shop-page account-content">
+  <section
+    class:list={[
+      'shop-page',
+      'account-content',
+      { 'auth-panel': !me || !!token },
+    ]}
+  >
     <h1>
       {me && !token
         ? 'Your account.'
@@ -379,7 +386,7 @@ const profile = me?.customer;
             Choose a new password with 12 to 128 characters.
           </p>
         )}
-        <form method="post" class="shop-form">
+        <form method="post" class="auth-form">
           <input type="hidden" name="intent" value={mode} />
           {mode === 'signup' && (
             <label>
@@ -401,37 +408,25 @@ const profile = me?.customer;
             </label>
           )}
           {mode !== 'forgot' && (
-            <label>
-              {mode === 'reset' ? 'New password' : 'Password'}
-              <input
-                name="password"
-                type="password"
-                required
-                minlength={mode === 'signin' ? 1 : 12}
-                maxlength="128"
-                aria-describedby={
-                  mode === 'reset' ? 'password-requirements' : undefined
-                }
-                autocomplete={
-                  mode === 'signin' ? 'current-password' : 'new-password'
-                }
-              />
-            </label>
+            <PasswordField
+              name="password"
+              label={mode === 'reset' ? 'New password' : 'Password'}
+              describedBy={
+                mode === 'reset' ? 'password-requirements' : undefined
+              }
+              autocomplete={
+                mode === 'signin' ? 'current-password' : 'new-password'
+              }
+            />
           )}
           {mode === 'reset' && (
-            <label>
-              Confirm new password
-              <input
-                name="confirmPassword"
-                type="password"
-                required
-                minlength="12"
-                maxlength="128"
-                autocomplete="new-password"
-              />
-            </label>
+            <PasswordField
+              name="confirmPassword"
+              label="Confirm new password"
+              autocomplete="new-password"
+            />
           )}
-          <Button disabled={mode === 'signup' && !invitation}>
+          <Button type="submit" disabled={mode === 'signup' && !invitation}>
             {mode === 'signup'
               ? 'Create account'
               : mode === 'forgot'
@@ -441,7 +436,7 @@ const profile = me?.customer;
                   : 'Sign in'}
           </Button>
         </form>
-        <div class="account-links">
+        <div class="auth-links">
           {me ? (
             <a href="/account">Back to account</a>
           ) : (
