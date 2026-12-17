@@ -13,7 +13,14 @@ const { title, authorized, error } = Astro.props;
 <Site title={`${title} — Admin — Silverstreak`}>
   <section class="shop-page business-admin-page">
     {authorized && <AdminNav />}
-    <h1 class="admin-title">{title}</h1>
+    {authorized && Astro.slots.has('actions') ? (
+      <div class="admin-row" id="admin-heading">
+        <h1 class="admin-title">{title}</h1>
+        <slot name="actions" />
+      </div>
+    ) : (
+      <h1 class="admin-title">{title}</h1>
+    )}
     {error && (
       <p class="shop-notice" role="alert">
         {error}

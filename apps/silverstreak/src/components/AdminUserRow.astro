@@ -1,0 +1,243 @@
+---
+import {
+  driverStatuses,
+  type Member,
+  type notices,
+} from '../server/admin-users';
+
+interface Props {
+  user: Member;
+  open: boolean;
+  draft?: (name: string) => string;
+  action: string;
+}
+
+const { user, open, action } = Astro.props;
+const { name, email, id, driver, isSelf } = user;
+const admin = user.role === 'network_admin';
+const access =
+  [admin && 'Administrator', driver && 'Driver'].filter(Boolean).join(' · ') ||
+  'Customer';
+const setup = driver?.status === 'approved' && !driver.ready;
+const phone = driver?.phone || user.phone;
+const state =
+  driver &&
+  (driver.ready
+    ? 'Ready'
+    : setup
+      ? 'Needs setup'
+      : driverStatuses[driver.status]);
+// Only repopulate an invalid submission against the same contact details.
+const { draft: submitted } = Astro.props;
+const draft =
+  submitted &&
+  submitted('previousPhone') === (user.phone || '') &&
+  submitted('previousDriverPhone') === (driver?.phone || '') &&
+  submitted('previousVehicle') === (driver?.vehicle || '')
+    ? submitted
+    : undefined;
+const actions: {
+  intent: keyof typeof notices;
+  label: string;
+  confirm?: string;
+}[] = [];
+if (!driver) {
+  actions.push({
+    intent: 'add-driver',
+    label: 'Add driver access',
+    confirm: `Approve ${name} as a driver? They can claim orders once their phone and vehicle are on file.`,
+  });
+} else {
+  if (driver.status !== 'approved')
+    actions.push({
+      intent: 'approved',
+      label:
+        driver.status === 'suspended' ? 'Reinstate driver' : 'Approve driver',
+    });
+  if (driver.status !== 'suspended')
+    actions.push({
+      intent: 'suspended',
+      label: 'Suspend driver',
+      confirm: `Suspend ${name} as a driver? They will lose access to driver tools. Check Orders for assignments that need a new driver.`,
+    });
+}
+if (!isSelf) {
+  actions.push(
+    admin
+      ? {
+          intent: 'remove-admin',
+          label: 'Remove admin access',
+          confirm: `Remove administrator access for ${email}? Customer and driver access will stay the same.`,
+        }
+      : {
+          intent: 'grant-admin',
+          label: 'Grant admin access',
+          confirm: `Give ${email} administrator access to Silverstreak? They will be able to manage users, orders and inventory.`,
+        },
+  );
+}
+---
+
+<details class="user-row" name="edit-user" open={open}>
+  <summary
+    class="directory-grid"
+    aria-label={`Edit ${name} (${email})`}
+    aria-description={[access, phone, state, driver?.vehicle]
+      .filter(Boolean)
+      .join(', ')}
+  >
+    <span class="identity">
+      <strong>
+        {name}
+        {isSelf && <small class="self">You</small>}
+      </strong>
+      <span class="secondary">{email}</span>
+    </span>
+    <span class="access">{access}</span>
+    <span
+      class="phone"
+      title={driver?.phone ? 'Driver phone' : 'Customer phone'}
+    >
+      {phone || '—'}
+    </span>
+    {driver ? (
+      <span class="driver">
+        <span class="state" data-state={setup ? 'setup' : driver.status}>
+          {state}
+        </span>
+        {driver.vehicle && <span class="secondary">{driver.vehicle}</span>}
+      </span>
+    ) : (
+      <span class="no-driver">—</span>
+    )}
+    <span class="edit">
+      <span>Edit</span>
+      <span>Close</span>
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="m3 6 5 5 5-5"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+    </span>
+  </summary>
+  <div class="editor">
+    <form
+      method="post"
+      action={action}
+      aria-label={`Edit contact details for ${name}`}
+      class="contact-form"
+    >
+      <input type="hidden" name="intent" value="contact" />
+      <input type="hidden" name="userId" value={id} />
+      <input type="hidden" name="previousPhone" value={user.phone || ''} />
+      <div class="fields">
+        <label>
+          Customer phone
+          <input
+            type="tel"
+            name="phone"
+            autocomplete="off"
+            minlength="7"
+            maxlength="30"
+            required={!!user.phone}
+            value={draft?.('phone') ?? user.phone ?? ''}
+          />
+        </label>
+        {driver && (
+          <>
+            <input
+              type="hidden"
+              name="previousDriverPhone"
+              value={driver.phone}
+            />
+            <input
+              type="hidden"
+              name="previousVehicle"
+              value={driver.vehicle}
+            />
+            <label>
+              Driver phone
+              <input
+                type="tel"
+                name="driverPhone"
+                autocomplete="off"
+                minlength="7"
+                maxlength="30"
+                required={!!driver.phone}
+                value={draft?.('driverPhone') ?? driver.phone}
+              />
+            </label>
+            <label>
+              Vehicle
+              <input
+                name="vehicle"
+                autocomplete="off"
+                minlength="2"
+                maxlength="200"
+                required={!!driver.vehicle}
+                value={draft?.('vehicle') ?? driver.vehicle}
+              />
+            </label>
+          </>
+        )}
+      </div>
+      {setup && (
+        <p>
+          Approved to drive. Both a driver phone and a vehicle are required to
+          claim orders.
+        </p>
+      )}
+      <div class="actions">
+        <button class="primary">Save details</button>
+        <button type="reset" class="plain" data-cancel>
+          Cancel
+        </button>
+        <span class="actions">
+          <a class="plain" href={`mailto:${email}`}>
+            Email
+          </a>
+          {phone && (
+            <a class="plain" href={`tel:${phone.replace(/[^+\d]/g, '')}`}>
+              Call
+            </a>
+          )}
+        </span>
+      </div>
+    </form>
+    <div class="access-tools">
+      <strong>Silverstreak access</strong>
+      <p hidden data-pending-edits>
+        Save or cancel contact edits before changing access.
+      </p>
+      {actions.map(({ intent, label, confirm }) => (
+        <form method="post" action={action} data-admin-confirm={confirm}>
+          <input type="hidden" name="intent" value={intent} />
+          <input type="hidden" name="userId" value={id} />
+          <button
+            class:list={[
+              'plain',
+              { danger: intent === 'suspended' || intent === 'remove-admin' },
+            ]}
+          >
+            {label}
+          </button>
+        </form>
+      ))}
+      {isSelf && (
+        <span class="secondary">
+          Another admin must change your admin access.
+        </span>
+      )}
+    </div>
+  </div>
+</details>

@@ -26,7 +26,7 @@ scheduled and before cutoff. The API rechecks eligibility when cancelling.
 ## Business operators and drivers
 
 Silverstreak administrators open **Admin** from their profile menu. Real routes
-under `/admin` provide tabs for orders, driver approval, users and invitations,
+under `/admin` provide tabs for orders, users,
 farms, produce, markets and weekly hours, date-specific inventory, and job history.
 MCP setup remains at `/mcp` and is linked from the same navigation. All pages use
 Silverstreak's fixed API context and require business administrator access.
@@ -40,13 +40,25 @@ returns all statuses. Filtering happens in SQL before pagination. **Show cancell
 orders** is preserved when paging. Jobs show failures and runs with changes by
 default. **Include empty runs** also shows older zero-impact entries.
 
-Use **Send invitation** on the Users page or the MCP invitation tool to email a
+In **Users** (`/admin/users`), search by name, email, phone or vehicle. Expand a
+row to update contact numbers and the driver's vehicle, or grant and remove
+Silverstreak administrator access. Account names and sign-in emails are shared
+across businesses and stay read-only here. Another administrator must change
+your own admin access.
+
+Use **Drivers** within Users to review, approve, suspend or reinstate a driver.
+The previous `/admin/drivers` address opens this view. Driver access is
+independent of customer and administrator access. Before suspending a driver,
+check **Orders** for assignments that need to be handed off.
+
+Use **Invite someone** on the Users page or the MCP invitation tool to email a
 signup link valid for seven days. Both use the network's Resend configuration.
+Review invitation history and revoke pending links in **Invitations**.
 The CLI can create a link for manual sharing. The Users list contains only
 members of this business. Network settings use the API or MCP. Global-role
 grants use the trusted CLI.
 
-Approved drivers must add a driver phone and vehicle in their account before
+Approved drivers need a driver phone and vehicle on file before
 claiming orders or appearing in the assignment picker. The driver dashboard
 links to any missing setup. Ready drivers open **Driver** (`/driver`) and resume
 their active market trip. A single workspace moves through **Shop → Pack →

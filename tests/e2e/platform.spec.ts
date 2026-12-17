@@ -22,6 +22,8 @@ import {
   produce,
   orders,
   driverProfiles,
+  customerProfiles,
+  user,
 } from '@market/db';
 import { bootstrapGlobalAdmin } from '@market/core/bootstrap';
 import { operations } from '@market/core/operations';
@@ -1908,7 +1910,8 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     const tabs = page.getByRole('navigation', {
       name: 'Business administration',
     });
-    await expect(tabs.getByRole('link')).toHaveCount(9);
+    await expect(tabs.getByRole('link')).toHaveCount(8);
+    await expect(tabs.getByRole('link', { name: 'Drivers' })).toHaveCount(0);
     await tabs.getByRole('link', { name: 'Farms', exact: true }).click();
     const forgedFarm = await customer.post('/admin/farms', {
       headers: { Origin: 'https://untrusted.example' },
@@ -2182,6 +2185,10 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
       .values({ networkId: partnerId, userId: owner.id })
       .onConflictDoNothing();
     await tabs.getByRole('link', { name: 'Users', exact: true }).click();
+    await page
+      .getByRole('searchbox', { name: 'Search users' })
+      .fill(customerEmail);
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
     await expect(
       page.getByRole('region', { name: 'Users', exact: true }),
     ).toContainText(customerEmail);
@@ -2210,13 +2217,17 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
       phone: '8055550123',
       vehicle: 'Van',
     });
-    await tabs.getByRole('link', { name: 'Drivers', exact: true }).click();
-    await page
-      .getByRole('button', { name: 'Approve MCP Operator', exact: true })
-      .click();
+    await page.getByRole('link', { name: 'Drivers', exact: true }).click();
+    const operator = page
+      .locator('.user-row')
+      .filter({ hasText: customerEmail });
+    await expect(operator).toContainText('Pending review');
+    await operator.locator('summary').click();
+    await operator.getByRole('button', { name: 'Approve driver' }).click();
     await expect(
-      page.getByRole('button', { name: 'Suspend MCP Operator', exact: true }),
+      operator.getByRole('button', { name: 'Suspend driver' }),
     ).toBeVisible();
+    await expect(operator.getByText('Ready')).toBeVisible();
     await tabs.getByRole('link', { name: 'Jobs', exact: true }).click();
     await page
       .getByRole('button', { name: 'Run scheduling job', exact: true })
@@ -2289,6 +2300,184 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     await customer.dispose();
     await business.dispose();
   }
+});
+
+test('Silverstreak user directory manages overlapping roles, contacts and invitations within one business', async ({
+  page,
+}) => {
+  const operatorEmail = `directory-${randomUUID()}@example.test`;
+  const signup = await page.request.post(
+    silverOrigin + '/api/auth/sign-up/email',
+    {
+      headers: {
+        Origin: silverOrigin,
+        'x-invite-token': await invitation(
+          operatorEmail,
+          silverId,
+          'network_admin',
+        ),
+      },
+      data: { email: operatorEmail, name: 'Directory Manager', password },
+    },
+  );
+  expect(signup.status(), await signup.text()).toBe(200);
+  const manager = (await signup.json()).user;
+  const prefix = randomUUID().slice(0, 8);
+  const people = Array.from({ length: 102 }, (_, index) => ({
+    id: randomUUID(),
+    name: `Directory ${prefix} ${String(index).padStart(3, '0')}`,
+    email: `directory-${prefix}-${index}@example.test`,
+  }));
+  const target = people[100]!;
+  const outsider = people[101]!;
+  await db.insert(user).values(people);
+  await db
+    .insert(networkMemberships)
+    .values([
+      ...people
+        .slice(0, 101)
+        .map(({ id }) => ({ networkId: silverId, userId: id })),
+      { networkId: partnerId, userId: target.id },
+      { networkId: partnerId, userId: outsider.id },
+    ]);
+  await db.insert(driverProfiles).values({
+    networkId: partnerId,
+    userId: target.id,
+    phone: '5550109999',
+    vehicle: 'Partner truck',
+    status: 'suspended',
+  });
+  const path = silverOrigin + '/admin/users';
+  await page.goto(silverOrigin + '/admin/drivers');
+  await expect(page).toHaveURL(path + '?view=drivers');
+  await page.getByRole('link', { name: 'All users' }).click();
+  const search = page.getByRole('searchbox');
+  await search.fill(prefix);
+  await search.press('Enter');
+  const list = page.getByRole('region', { name: 'Users' });
+  await expect(list).toContainText('1–25 of 101');
+  await list.getByRole('link', { name: 'Next' }).click();
+  await expect(list).toContainText('26–50 of 101');
+  await search.fill(target.email.toUpperCase());
+  await search.press('Enter');
+  const row = list.locator('.user-row').filter({ hasText: target.email });
+  await expect(row).toContainText('Customer');
+  await expect(row).not.toContainText('Partner truck');
+  await row.locator('summary').click();
+  await row.getByLabel('Customer phone').fill('(805) 555-0198');
+  await expect(
+    row.getByRole('button', { name: 'Grant admin access' }),
+  ).toBeDisabled();
+  await row.getByRole('button', { name: 'Save details' }).click();
+  await expect(row.locator('summary')).toContainText('(805) 555-0198');
+  const confirm = async (name: string) => {
+    page.once('dialog', (dialog) => dialog.accept());
+    await row.getByRole('button', { name, exact: true }).click();
+  };
+  await confirm('Grant admin access');
+  await expect(row.locator('summary')).toContainText('Administrator');
+  await confirm('Add driver access');
+  await expect(row.locator('summary')).toContainText('Needs setup');
+  await row.getByLabel('Driver phone').fill('8055550199');
+  await row.getByLabel('Vehicle').fill('Blue van');
+  await row.getByRole('button', { name: 'Save details' }).click();
+  await expect(row.locator('summary')).toContainText('Ready');
+  await page.setViewportSize({ width: 320, height: 740 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+  await confirm('Suspend driver');
+  await expect(row.locator('summary')).toContainText('Suspended');
+  await expect(row.locator('summary')).toContainText('Administrator');
+  expect(
+    (
+      await page.request.post(path, {
+        headers: { Origin: 'https://untrusted.example' },
+        form: { intent: 'approved', userId: target.id },
+      })
+    ).status(),
+  ).toBe(403);
+  await page.getByRole('link', { name: 'Drivers', exact: true }).click();
+  await page.getByLabel('Driver status').selectOption('suspended');
+  await expect(page).toHaveURL(/status=suspended/);
+  await search.fill('8055550198');
+  await search.press('Enter');
+  await expect(row).toHaveCount(1);
+  await row.locator('summary').click();
+  await confirm('Remove admin access');
+  await expect(row.locator('summary')).not.toContainText('Administrator');
+  await row.getByRole('button', { name: 'Reinstate driver' }).click();
+  await expect(list).toContainText('No matching users');
+  const profiles = await db
+    .select()
+    .from(driverProfiles)
+    .where(eq(driverProfiles.userId, target.id));
+  expect(profiles).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        networkId: silverId,
+        status: 'approved',
+        phone: '8055550199',
+        vehicle: 'Blue van',
+      }),
+      expect.objectContaining({
+        networkId: partnerId,
+        status: 'suspended',
+        phone: '5550109999',
+        vehicle: 'Partner truck',
+      }),
+    ]),
+  );
+  const pending = `pending-${prefix}@example.test`;
+  await invitation(pending, silverId, 'driver');
+  await page.getByRole('link', { name: 'Invitations', exact: true }).click();
+  await search.fill(pending);
+  await search.press('Enter');
+  await expect(page).toHaveURL(/q=pending-/);
+  page.once('dialog', (dialog) => dialog.accept());
+  await page
+    .getByRole('button', { name: `Revoke invitation for ${pending}` })
+    .click();
+  await expect(page.getByRole('region', { name: 'Invitations' })).toContainText(
+    'Revoked',
+  );
+
+  const caller = appRouter.createCaller({
+    db,
+    network: await resolveNetwork(db, silverId),
+    actor: { ...manager, member: true, admin: true, networkAdmin: true },
+  });
+  await expect(caller.admin.users({ search: outsider.email })).resolves.toEqual(
+    [],
+  );
+  await expect(
+    caller.admin.setAdminAccess({ userId: manager.id, enabled: false }),
+  ).rejects.toThrow(/own administrator/);
+  await expect(
+    caller.admin.setAdminAccess({ userId: outsider.id, enabled: true }),
+  ).rejects.toThrow(/Member not found/);
+  await expect(caller.admin.addDriver({ userId: outsider.id })).rejects.toThrow(
+    /Member not found/,
+  );
+  await expect(
+    caller.admin.updateUserContact({
+      userId: target.id,
+      phone: '8055550111',
+      previousPhone: '(805) 555-0198',
+      driver: {
+        phone: '8055550123',
+        previousPhone: '8055550199',
+        vehicle: 'Truck',
+        previousVehicle: 'Outdated',
+      },
+    }),
+  ).rejects.toThrow(/changed while you were editing/);
+  expect(
+    await db
+      .select({ phone: customerProfiles.phone })
+      .from(customerProfiles)
+      .where(eq(customerProfiles.userId, target.id)),
+  ).toEqual([{ phone: '(805) 555-0198' }]);
 });
 
 test('one account-wide OAuth connection follows current permissions across networks and platform administration', async () => {

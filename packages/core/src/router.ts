@@ -1,6 +1,6 @@
 import type { resolveNetwork } from './networks.js';
 import { initTRPC, TRPCError, type inferRouterOutputs } from '@trpc/server';
-import { and, asc, eq, ilike, or, sql, desc } from 'drizzle-orm';
+import { and, asc, eq, ilike, or, sql } from 'drizzle-orm';
 import * as s from '@market/db';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
@@ -10,6 +10,7 @@ import {
   combinedPurchaseInput,
   customerProfileInput,
   driverProfileInput,
+  userContactInput,
   driverSetup,
   operations,
   marketInput,
@@ -40,6 +41,12 @@ import {
   recentJobRuns,
   runDetail,
 } from './queries.js';
+import {
+  userListInput,
+  invitationListInput,
+  listUsers,
+  listInvitations,
+} from './user-directory.js';
 import { checkRateLimit } from './rate-limit.js';
 import { generateMarketRuns } from './jobs.js';
 import { availableMarketRuns, marketInventory } from './catalog.js';
@@ -624,20 +631,20 @@ export const appRouter = t.router({
     ),
   }),
   admin: t.router({
-    users: admin.query(({ ctx }) =>
-      ctx.db
-        .select({
-          id: s.user.id,
-          name: s.user.name,
-          email: s.user.email,
-          role: s.networkMemberships.role,
-        })
-        .from(s.networkMemberships)
-        .innerJoin(s.user, eq(s.user.id, s.networkMemberships.userId))
-        .where(s.networkWhere(ctx.db, s.networkMemberships))
-        .orderBy(asc(s.user.name), asc(s.user.id))
-        .limit(100),
-    ),
+    users: admin
+      .input(userListInput.prefault({}))
+      .query(({ ctx, input }) => listUsers(ctx.db, ctx.actor.id, input)),
+    updateUserContact: admin
+      .input(userContactInput)
+      .mutation(({ ctx, input }) => ctx.ops.updateUserContact(input)),
+    setAdminAccess: admin
+      .input(z.object({ userId: z.string().min(1), enabled: z.boolean() }))
+      .mutation(({ ctx, input }) =>
+        ctx.ops.setAdminAccess(input.userId, input.enabled),
+      ),
+    addDriver: admin
+      .input(z.object({ userId: z.string().min(1) }))
+      .mutation(({ ctx, input }) => ctx.ops.addDriver(input.userId)),
     createFarm: admin
       .input(farmInput)
       .mutation(({ ctx, input }) => ctx.ops.createFarm(input)),
@@ -739,21 +746,9 @@ export const appRouter = t.router({
     emailStatus: admin.query(({ ctx }) => ({
       senderConfigured: !!ctx.network.emailFrom,
     })),
-    invitations: admin.query(({ ctx }) =>
-      ctx.db
-        .select({
-          id: s.invitations.id,
-          email: s.invitations.email,
-          role: s.invitations.role,
-          expiresAt: s.invitations.expiresAt,
-          usedAt: s.invitations.usedAt,
-          revokedAt: s.invitations.revokedAt,
-        })
-        .from(s.invitations)
-        .where(s.networkWhere(ctx.db, s.invitations))
-        .orderBy(desc(s.invitations.createdAt))
-        .limit(100),
-    ),
+    invitations: admin
+      .input(invitationListInput.prefault({}))
+      .query(({ ctx, input }) => listInvitations(ctx.db, input)),
     invite: admin
       .input(
         z.object({

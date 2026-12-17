@@ -128,6 +128,19 @@ export const driverProfileInput = z.object({
   phone: z.string().trim().min(7).max(30),
   vehicle: z.string().trim().min(2).max(200),
 });
+export const userContactInput = z.object({
+  userId: z.string().min(1),
+  phone: z.string().trim().max(30),
+  previousPhone: z.string(),
+  driver: z
+    .object({
+      phone: z.string().trim().max(30),
+      vehicle: z.string().trim().max(200),
+      previousPhone: z.string(),
+      previousVehicle: z.string(),
+    })
+    .optional(),
+});
 export type ClaimResult =
   | { orderId: string; status: 'claimed' | 'already_claimed' }
   | {
@@ -594,7 +607,174 @@ export function operations(db: s.Database, actor: Actor) {
   function admin() {
     ensure(actor.admin, 'Administrator access required', 'FORBIDDEN');
   }
+  async function lockMember(tx: Tx, userId: string) {
+    const [member] = await tx
+      .select()
+      .from(s.networkMemberships)
+      .where(
+        s.networkWhere(
+          tx,
+          s.networkMemberships,
+          eq(s.networkMemberships.userId, userId),
+        ),
+      )
+      .for('update');
+    ensure(member, 'Member not found.', 'NOT_FOUND');
+    return member;
+  }
   return {
+    async updateUserContact(input: z.infer<typeof userContactInput>) {
+      admin();
+      const { userId, phone, driver } = input;
+      // Empty fields are normal for newly invited members. Don't clear an
+      // existing number or vehicle and inadvertently block ordering or driving.
+      ensure(
+        (!phone && !input.previousPhone) ||
+          customerProfileInput.shape.phone.safeParse(phone).success,
+        'Enter a customer phone number with at least 7 characters.',
+      );
+      if (driver) {
+        ensure(
+          (!driver.phone && !driver.previousPhone) ||
+            driverProfileInput.shape.phone.safeParse(driver.phone).success,
+          'Enter a driver phone number with at least 7 characters.',
+        );
+        ensure(
+          (!driver.vehicle && !driver.previousVehicle) ||
+            driverProfileInput.shape.vehicle.safeParse(driver.vehicle).success,
+          'Enter a vehicle description with at least 2 characters.',
+        );
+      }
+      return db.transaction(async (tx) => {
+        await lockMember(tx, userId);
+        const conflict =
+          'Contact details changed while you were editing. Reload and try again.';
+        const driverChanged =
+          driver &&
+          (driver.phone !== driver.previousPhone ||
+            driver.vehicle !== driver.previousVehicle);
+        if (phone === input.previousPhone && !driverChanged)
+          return { success: true };
+        if (phone !== input.previousPhone) {
+          const [saved] = await tx
+            .insert(s.customerProfiles)
+            .values(s.networkValues(tx, { userId, phone }))
+            .onConflictDoUpdate({
+              target: [s.customerProfiles.networkId, s.customerProfiles.userId],
+              set: { phone },
+              setWhere: s.networkWhere(
+                tx,
+                s.customerProfiles,
+                eq(s.customerProfiles.phone, input.previousPhone),
+              ),
+            })
+            .returning({ userId: s.customerProfiles.userId });
+          ensure(saved, conflict, 'CONFLICT');
+        }
+        if (driver && driverChanged) {
+          const [saved] = await tx
+            .update(s.driverProfiles)
+            .set({ phone: driver.phone, vehicle: driver.vehicle })
+            .where(
+              s.networkWhere(
+                tx,
+                s.driverProfiles,
+                and(
+                  eq(s.driverProfiles.userId, userId),
+                  eq(s.driverProfiles.phone, driver.previousPhone),
+                  eq(s.driverProfiles.vehicle, driver.previousVehicle),
+                ),
+              ),
+            )
+            .returning({ userId: s.driverProfiles.userId });
+          ensure(saved, conflict, 'CONFLICT');
+        }
+        await audit(tx, actor, 'member.contact_updated', userId);
+        return { success: true };
+      });
+    },
+    async setAdminAccess(userId: string, enabled: boolean) {
+      admin();
+      ensure(
+        actor.id !== userId,
+        'You cannot change your own administrator access.',
+        'FORBIDDEN',
+      );
+      return db.transaction(async (tx) => {
+        // Use the same lock as networkOperations.setMember. Recheck the
+        // acting admin after waiting for any concurrent changes to access.
+        const networkId = s.requireNetworkId(tx);
+        await tx.execute(
+          sql`select id from networks where id = ${networkId} for update`,
+        );
+        const member = await lockMember(tx, userId);
+        const admins = await tx
+          .select({ id: s.networkMemberships.userId })
+          .from(s.networkMemberships)
+          .where(
+            s.networkWhere(
+              tx,
+              s.networkMemberships,
+              eq(s.networkMemberships.role, 'network_admin'),
+            ),
+          );
+        ensure(
+          actor.globalAdmin || admins.some((a) => a.id === actor.id),
+          'Administrator access required',
+          'FORBIDDEN',
+        );
+        ensure(
+          enabled || admins.some((a) => a.id !== userId),
+          'A network must retain an administrator.',
+          'CONFLICT',
+        );
+        const role = enabled ? 'network_admin' : 'member';
+        if (member.role !== role) {
+          await tx
+            .update(s.networkMemberships)
+            .set({ role })
+            .where(
+              s.networkWhere(
+                tx,
+                s.networkMemberships,
+                eq(s.networkMemberships.userId, userId),
+              ),
+            );
+          await audit(
+            tx,
+            actor,
+            enabled ? 'member.admin_granted' : 'member.admin_removed',
+            userId,
+          );
+        }
+        return { success: true };
+      });
+    },
+    async addDriver(userId: string) {
+      admin();
+      return db.transaction(async (tx) => {
+        await lockMember(tx, userId);
+        const [driver] = await tx
+          .insert(s.driverProfiles)
+          .values(
+            s.networkValues(tx, {
+              userId,
+              phone: '',
+              vehicle: '',
+              status: 'approved' as const,
+            }),
+          )
+          .onConflictDoNothing()
+          .returning({ userId: s.driverProfiles.userId });
+        ensure(
+          driver,
+          'This member already has a driver profile. Refresh to review it.',
+          'CONFLICT',
+        );
+        await audit(tx, actor, 'driver.approved', userId);
+        return { success: true };
+      });
+    },
     async saveCustomerProfile(input: z.infer<typeof customerProfileInput>) {
       return db.transaction(async (tx) => {
         await tx
@@ -743,10 +923,21 @@ export function operations(db: s.Database, actor: Actor) {
     async revokeInvitation(id: string) {
       admin();
       return db.transaction(async (tx) => {
-        await tx
+        const [revoked] = await tx
           .update(s.invitations)
           .set({ revokedAt: new Date() })
-          .where(s.networkWhere(tx, s.invitations, eq(s.invitations.id, id)));
+          .where(
+            s.networkWhere(
+              tx,
+              s.invitations,
+              and(
+                eq(s.invitations.id, id),
+                sql`${s.invitations.usedAt} IS NULL AND ${s.invitations.revokedAt} IS NULL AND ${s.invitations.expiresAt} > now()`,
+              ),
+            ),
+          )
+          .returning({ id: s.invitations.id });
+        ensure(revoked, 'This invitation is no longer pending.', 'CONFLICT');
         await audit(tx, actor, 'invitation.revoked', id);
         return { success: true };
       });

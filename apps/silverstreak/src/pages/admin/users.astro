@@ -1,165 +1,423 @@
 ---
-import Button from '../../components/Button.astro';
+import AdminUserRow from '../../components/AdminUserRow.astro';
 import AdminLayout from '../../layouts/AdminLayout.astro';
-import { adminRequest, adminForm, type AdminApi } from '../../server/admin';
+import { adminRequest } from '../../server/admin';
+import {
+  directoryFilters,
+  driverStatuses,
+  invitationStatuses,
+  notices,
+  roles,
+  userAction,
+  views,
+  type Member,
+  type Invitation,
+} from '../../server/admin-users';
 import { messageFor } from '../../server/market';
+import '../../styles/admin-users.css';
 
 const admin = await adminRequest(Astro);
 if (admin.response) return admin.response;
 const { authorized } = admin;
+const params = Astro.url.searchParams;
+const {
+  view,
+  search,
+  limit,
+  page,
+  offset,
+  status,
+  driverStatus,
+  invitationStatus,
+  url,
+  notice,
+} = directoryFilters(params);
+const invitations = view === 'invitations';
+const statuses = invitations
+  ? invitationStatuses
+  : view === 'drivers'
+    ? driverStatuses
+    : null;
 let error = admin.error;
-let users: Awaited<ReturnType<AdminApi['admin']['users']['query']>> = [];
-let invites: Awaited<ReturnType<AdminApi['admin']['invitations']['query']>> =
-  [];
-let emailStatus: { senderConfigured: boolean } | undefined;
-let inviteForm: { email: string; role: string } | undefined;
-const day = (value: string) =>
-  new Intl.DateTimeFormat('en-US', {
-    dateStyle: 'medium',
-    timeZone: 'America/Los_Angeles',
-  }).format(new Date(value));
-
+let users: Member[] = [];
+let invites: Invitation[] = [];
+let senderConfigured = true;
+let action: Awaited<ReturnType<typeof userAction>> | undefined;
+let loaded = false;
 if (admin.api) {
-  const api = admin.api;
-  try {
-    if (Astro.request.method === 'POST') {
-      const { field, intent } = await adminForm(Astro.request, [
-        'invite',
-        'revoke-invite',
-      ]);
-      if (intent === 'invite') {
-        inviteForm = { email: field('email'), role: field('role') };
-        await api.admin.emailInvite.mutate({
-          email: inviteForm.email,
-          role: inviteForm.role as 'customer' | 'driver' | 'network_admin',
-        });
-        return Astro.redirect('/admin/users?invitationSent=1', 303);
-      }
-      if (intent === 'revoke-invite') {
-        await api.admin.revokeInvite.mutate({ id: field('id') });
-        return Astro.redirect('/admin/users?saved=1', 303);
-      }
+  const api = admin.api.admin;
+  if (Astro.request.method === 'POST') {
+    try {
+      action = await userAction(Astro.request);
+      await action.save(api);
+      if (action.intent === 'invite')
+        return Astro.redirect(
+          '/admin/users?view=invitations&done=invite#admin-heading',
+          303,
+        );
+      return Astro.redirect(
+        url({ done: action.intent, member: action.userId }),
+        303,
+      );
+    } catch (problem) {
+      error = messageFor(problem);
     }
-  } catch (problem) {
-    error = messageFor(problem);
   }
   try {
-    [users, invites, emailStatus] = await Promise.all([
-      api.admin.users.query(),
-      api.admin.invitations.query(),
-      api.admin.emailStatus.query(),
+    const input = { search, limit, offset };
+    const [members, history, email] = await Promise.all([
+      view !== 'invitations'
+        ? api.users.query({ ...input, view, status: driverStatus })
+        : [],
+      view === 'invitations'
+        ? api.invitations.query({ ...input, status: invitationStatus })
+        : [],
+      api.emailStatus.query(),
     ]);
+    users = members;
+    invites = history;
+    senderConfigured = email.senderConfigured;
+    loaded = true;
+    if (!users.length && !invites.length && offset && !error)
+      return Astro.redirect(url({ page: '', done: notice || '' }), 303);
   } catch (problem) {
     error ||= messageFor(problem);
   }
 }
+const inviteForm = action?.intent === 'invite' ? action.field : undefined;
+const inviting = !!inviteForm || params.has('invite');
+const editing = action?.userId || (notice && params.get('member'));
+const total = (users[0] ?? invites[0])?.total || 0;
+const count =
+  total > limit
+    ? `${offset + 1}–${Math.min(offset + limit, total)} of ${total}`
+    : String(total);
+const date = new Intl.DateTimeFormat('en-US', {
+  dateStyle: 'medium',
+  timeZone: 'America/Los_Angeles',
+});
 ---
 
 <AdminLayout title="Users" authorized={authorized} error={error}>
-  <p>
-    Current Silverstreak members and invitations. Showing up to 100 of each.
-  </p>
-  {Astro.url.searchParams.has('invitationSent') && (
-    <p class="shop-notice" role="status">
-      Invitation email sent.
-    </p>
-  )}
-  {emailStatus && !emailStatus.senderConfigured && (
-    <p class="shop-notice" role="alert">
-      Invitation and account emails need a Silverstreak sender. Ask a platform
-      administrator to configure a verified address.
-    </p>
-  )}
-  <details class="admin-record" open={!!inviteForm}>
-    <summary>Invite someone</summary>
-    <form
-      method="post"
-      class="shop-form admin-edit-form"
-      aria-label="Email an invitation"
+  <a
+    slot="actions"
+    class="primary invite-trigger"
+    href={url({ invite: '1' })}
+    aria-controls="invite-user"
+    aria-expanded={inviting}
+  >
+    <svg
+      aria-hidden="true"
+      width="18"
+      height="18"
+      viewBox="0 0 18 18"
+      fill="none"
     >
-      <input type="hidden" name="intent" value="invite" />
-      <label>
-        Email
-        <input
-          name="email"
-          type="email"
-          required
-          maxlength="254"
-          value={inviteForm?.email}
-        />
-      </label>
-      <label>
-        Access
-        <select aria-label="Access" name="role">
-          <option value="customer">Customer</option>
-          <option value="driver" selected={inviteForm?.role === 'driver'}>
-            Driver
-          </option>
-          <option
-            value="network_admin"
-            selected={inviteForm?.role === 'network_admin'}
-          >
-            Administrator
-          </option>
-        </select>
-      </label>
-      <Button>Send invitation</Button>
-    </form>
-  </details>
-  <div class="admin-table-wrap" role="region" aria-label="Users" tabindex="0">
-    <table>
-      <thead>
-        <tr>
-          <th scope="col">Name</th>
-          <th scope="col">Email</th>
-          <th scope="col">Access</th>
-        </tr>
-      </thead>
-      <tbody>
-        {users.map((user) => (
-          <tr>
-            <th scope="row">{user.name}</th>
-            <td>{user.email}</td>
-            <td>
-              {user.role === 'network_admin' ? 'Administrator' : 'Member'}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  </div>
-  {!users.length && <p>No members yet.</p>}
-  <h3>Invitations</h3>
-  {!invites.length && <p>No invitations yet.</p>}
-  {invites.map((invite) => (
-    <div class="admin-record admin-row">
-      <div>
-        <strong>{invite.email}</strong>
-        <p>
-          {invite.role === 'network_admin' ? 'Administrator' : invite.role} ·{' '}
-          {invite.revokedAt
-            ? 'Revoked'
-            : invite.usedAt
-              ? 'Accepted'
-              : new Date(invite.expiresAt) <= new Date()
-                ? 'Expired'
-                : `Expires ${day(invite.expiresAt)}`}
-        </p>
+      <path
+        d="M9 3v12M3 9h12"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+      />
+    </svg>
+    Invite someone
+  </a>
+  <div class="user-directory">
+    {notice && !error && (
+      <p class="feedback" role="status">
+        {notices[notice]}
+      </p>
+    )}
+    {!senderConfigured && (
+      <p class="feedback" role="alert">
+        Ask a platform administrator to set up a verified Silverstreak sender
+        before sending invitations or account emails.
+      </p>
+    )}
+    <form
+      id="invite-user"
+      method="post"
+      action={url()}
+      aria-label="Email an invitation"
+      hidden={!inviting}
+    >
+      <div class="fields">
+        <label>
+          Email
+          <input
+            type="email"
+            name="email"
+            required
+            maxlength="254"
+            autocomplete="off"
+            value={inviteForm?.('email')}
+          />
+        </label>
+        <label>
+          Access
+          <select name="role">
+            {Object.entries(roles).map(([value, label]) => (
+              <option value={value} selected={inviteForm?.('role') === value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <input type="hidden" name="intent" value="invite" />
+        <div class="actions">
+          <button class="primary" disabled={!senderConfigured}>
+            Send invitation
+          </button>
+          <a class="plain" href={url()} data-cancel>
+            Cancel
+          </a>
+        </div>
       </div>
-      {!invite.usedAt &&
-        !invite.revokedAt &&
-        new Date(invite.expiresAt) > new Date() && (
-          <form method="post" data-admin-confirm="Revoke this invitation?">
-            <input type="hidden" name="intent" value="revoke-invite" />
-            <input type="hidden" name="id" value={invite.id} />
-            <button
-              class="quiet-button"
-              aria-label={`Revoke invitation for ${invite.email}`}
-            >
-              Revoke invitation
-            </button>
-          </form>
+      <p>
+        Invitations expire in seven days. Existing users can sign in to accept
+        additional access.
+      </p>
+    </form>
+
+    <div class="toolbar">
+      <nav aria-label="User views">
+        {Object.entries(views).map(([value, label]) => (
+          <a
+            href={url({
+              view: value === 'all' ? '' : value,
+              page: '',
+              status: '',
+              q: (value === 'invitations') !== invitations ? '' : search,
+            })}
+            aria-current={view === value ? 'page' : undefined}
+          >
+            {label}
+          </a>
+        ))}
+      </nav>
+      <form
+        method="get"
+        action="/admin/users#admin-heading"
+        role="search"
+        aria-label="Search directory"
+      >
+        {view !== 'all' && <input type="hidden" name="view" value={view} />}
+        {statuses && (
+          <select
+            name="status"
+            aria-label={invitations ? 'Invitation status' : 'Driver status'}
+          >
+            <option value="">All statuses</option>
+            {Object.entries(statuses).map(([value, label]) => (
+              <option value={value} selected={status === value}>
+                {label}
+              </option>
+            ))}
+          </select>
         )}
+        <div class="search-field">
+          <input
+            type="search"
+            name="q"
+            maxlength="254"
+            value={search}
+            aria-label={invitations ? 'Search invitations' : 'Search users'}
+            placeholder={
+              invitations ? 'Search by email' : 'Name, email, phone, vehicle'
+            }
+          />
+          <button aria-label="Search" type="submit">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              aria-hidden="true"
+            >
+              <circle cx="8.5" cy="8.5" r="5.75" />
+              <path d="m13 13 4.5 4.5" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </form>
     </div>
-  ))}
+
+    {loaded && (
+      <section aria-label={invitations ? 'Invitations' : 'Users'}>
+        <div class="directory-grid column-labels">
+          <span class="result-count">
+            {invitations ? 'Invitations' : 'Users'} <span>({count})</span>
+          </span>
+          <span>Access</span>
+          <span>{invitations ? 'Invited' : 'Phone'}</span>
+          <span>{invitations ? 'Status' : 'Driver status'}</span>
+          {(search || status) && (
+            <a class="plain" href={url({ q: '', status: '', page: '' })}>
+              Clear filters
+            </a>
+          )}
+        </div>
+        {users.map((user) => (
+          <AdminUserRow
+            user={user}
+            open={editing === user.id}
+            action={url()}
+            draft={
+              action?.userId === user.id && action.intent === 'contact'
+                ? action.field
+                : undefined
+            }
+          />
+        ))}
+        {invites.map((invite) => (
+          <div class="directory-grid invite-row">
+            <strong>{invite.email}</strong>
+            <span>{roles[invite.role as keyof typeof roles]}</span>
+            <span class="invited-date">
+              {date.format(new Date(invite.createdAt))}
+            </span>
+            <span class="driver">
+              <span class="state" data-state={invite.status}>
+                {invitationStatuses[invite.status]}
+              </span>
+              <span class="secondary">
+                {invite.status === 'pending' && 'Expires '}
+                {date.format(
+                  new Date(
+                    invite.usedAt || invite.revokedAt || invite.expiresAt,
+                  ),
+                )}
+              </span>
+            </span>
+            {invite.status === 'pending' && (
+              <form
+                method="post"
+                action={url()}
+                data-admin-confirm={`Revoke the invitation for ${invite.email}? The link will stop working.`}
+              >
+                <input type="hidden" name="intent" value="revoke-invite" />
+                <input type="hidden" name="id" value={invite.id} />
+                <button
+                  class="plain danger"
+                  aria-label={`Revoke invitation for ${invite.email}`}
+                >
+                  Revoke
+                </button>
+              </form>
+            )}
+          </div>
+        ))}
+        {!total && (
+          <div class="empty">
+            {search || status ? (
+              <>
+                <strong>
+                  No matching {invitations ? 'invitations' : 'users'}
+                </strong>
+                <p>Try a different search or clear the filters.</p>
+              </>
+            ) : invitations ? (
+              'No invitations yet. Invite someone to get started.'
+            ) : view === 'drivers' ? (
+              'No drivers yet. Invite a driver or add driver access to an existing user.'
+            ) : view === 'all' ? (
+              'No users yet. Send an invitation to get started.'
+            ) : (
+              'No users in this view.'
+            )}
+          </div>
+        )}
+        {total > limit && (
+          <nav class="pagination" aria-label="Directory pages">
+            {offset > 0 && (
+              <a class="plain" href={url({ page: String(page - 1) })}>
+                Previous
+              </a>
+            )}
+            <span>{count}</span>
+            {offset + limit < total && (
+              <a class="plain" href={url({ page: String(page + 1) })}>
+                Next
+              </a>
+            )}
+          </nav>
+        )}
+      </section>
+    )}
+  </div>
 </AdminLayout>
+
+<script>
+  const directory = document.querySelector<HTMLElement>('.user-directory');
+  const invite = document.querySelector<HTMLFormElement>('#invite-user');
+  const trigger = document.querySelector<HTMLAnchorElement>('.invite-trigger');
+  if (invite && trigger) {
+    const toggleInvitation = (event: Event) => {
+      event.preventDefault();
+      invite.hidden = !invite.hidden;
+      trigger.setAttribute('aria-expanded', String(!invite.hidden));
+      if (invite.hidden) {
+        invite.reset();
+        trigger.focus();
+      } else invite.querySelector('input')?.focus();
+    };
+    trigger.addEventListener('click', toggleInvitation);
+    invite
+      .querySelector('[data-cancel]')
+      ?.addEventListener('click', toggleInvitation);
+  }
+  directory
+    ?.querySelector('select[name=status]')
+    ?.addEventListener('change', (event) => {
+      (event.currentTarget as HTMLSelectElement).form?.requestSubmit();
+    });
+  directory
+    ?.querySelectorAll<HTMLDetailsElement>('.user-row')
+    .forEach((row) => {
+      const form = row.querySelector<HTMLFormElement>('.contact-form')!;
+      const fields = form.querySelectorAll<HTMLInputElement>(
+        'input:not([type=hidden])',
+      );
+      const accessButtons = row.querySelectorAll<HTMLButtonElement>(
+        '.access-tools button',
+      );
+      const pending = row.querySelector<HTMLElement>('[data-pending-edits]')!;
+      function setEditing(editing: boolean) {
+        pending.hidden = !editing;
+        accessButtons.forEach((button) => {
+          button.disabled = editing;
+        });
+      }
+      form.addEventListener('input', () => {
+        setEditing(
+          Array.from(fields).some(
+            (field) => field.value !== field.defaultValue,
+          ),
+        );
+      });
+      form.addEventListener('reset', () => {
+        setEditing(false);
+        if (row.open) {
+          row.open = false;
+          row.querySelector('summary')?.focus();
+        }
+      });
+      row.addEventListener('toggle', () => {
+        if (!row.open) form.reset();
+      });
+    });
+  directory?.addEventListener('submit', (event) => {
+    if (event.defaultPrevented || !(event.target instanceof HTMLFormElement))
+      return;
+    const form = event.target;
+    if (form.getAttribute('aria-busy') === 'true') event.preventDefault();
+    else form.setAttribute('aria-busy', 'true');
+  });
+  window.addEventListener('pageshow', () => {
+    directory
+      ?.querySelectorAll('form[aria-busy]')
+      .forEach((form) => form.removeAttribute('aria-busy'));
+  });
+</script>
