@@ -4,6 +4,7 @@ import * as s from '@market/db';
 import { z } from 'zod';
 import { createHash, randomBytes } from 'node:crypto';
 import { checkoutReview } from './checkout.js';
+import { lineTotalCents, POUND_STEP, validQuantity } from './quantities.js';
 import { farmVersion } from './farm-directory.js';
 import {
   marketVersion,
@@ -86,18 +87,28 @@ export const scheduleInput = z
     (v) => v.deliveryDelayMinutes < v.closesMinute - v.opensMinute,
     'Delivery must start before the market closes',
   );
+// Validate the exact step against the stored sale unit in the transaction.
+export const quantityInput = z.number().nonnegative().multipleOf(POUND_STEP);
+function ensureQuantity(quantity: number, unit: string) {
+  ensure(
+    validQuantity(quantity, unit),
+    unit === 'lb'
+      ? 'Enter a weight in quarter-pound increments.'
+      : 'Enter a whole quantity for this item.',
+  );
+}
 export const scheduleInventoryInput = z.object({
   scheduleId: z.uuid(),
   produceId: z.uuid(),
   priceCents: z.number().int().min(0).max(1000000),
-  quantity: z.number().int().min(0).max(100000),
+  quantity: quantityInput.max(100000),
   active: z.boolean().default(true),
 });
 export const inventoryInput = z.object({
   runId: z.uuid(),
   produceId: z.uuid(),
   priceCents: z.number().int().min(0).max(1_000_000),
-  quantity: z.number().int().min(0).max(100_000),
+  quantity: quantityInput.max(100_000),
   active: z.boolean().default(true),
   repeat: z.boolean().default(true),
 });
@@ -158,13 +169,13 @@ export type ClaimResult =
 export const combinedPurchaseInput = z.object({
   runId: z.uuid(),
   inventoryId: z.uuid(),
-  quantity: z.number().int().min(0).max(100_000_000),
+  quantity: quantityInput.max(100_000_000),
   totalCostCents: z.number().int().min(0).max(100_000_000),
   allocations: z
     .array(
       z.object({
         orderItemId: z.uuid(),
-        quantity: z.number().int().min(0).max(100_000),
+        quantity: quantityInput.max(100_000),
         expectedPurchaseUpdatedAt: z.iso.datetime({ offset: true }).nullable(),
       }),
     )
@@ -209,6 +220,18 @@ async function clock(tx: Tx) {
     rows: [row],
   } = await tx.execute<{ now: Date }>(sql`select clock_timestamp() as now`);
   return new Date(row!.now);
+}
+async function checkStockQuantity(
+  tx: Tx,
+  { produceId, quantity }: { produceId: string; quantity: number },
+) {
+  const [item] = await tx
+    .select({ unit: s.produce.unit })
+    .from(s.produce)
+    .where(s.networkWhere(tx, s.produce, eq(s.produce.id, produceId)))
+    .for('share');
+  ensure(item, 'Produce not found', 'NOT_FOUND');
+  ensureQuantity(quantity, item.unit);
 }
 async function saveInventoryDefaults(
   tx: Tx,
@@ -488,7 +511,7 @@ async function finalizeShopping(
       })
       .where(s.networkWhere(tx, s.orderItems, eq(s.orderItems.id, item.id)));
     quantity += purchase.quantity;
-    charge += purchase.quantity * item.priceCents;
+    charge += lineTotalCents(item.priceCents, purchase.quantity);
   }
   const actualTotalCents = charge + (quantity ? order.deliveryFeeCents : 0);
   ensure(actualTotalCents <= 100_000_000, 'Final order total is too large');
@@ -1061,13 +1084,7 @@ export function operations(db: s.Database, actor: Actor) {
           )
           .for('update');
         ensure(schedule, 'Schedule not found', 'NOT_FOUND');
-        const [item] = await tx
-          .select()
-          .from(s.produce)
-          .where(
-            s.networkWhere(tx, s.produce, eq(s.produce.id, input.produceId)),
-          );
-        ensure(item, 'Produce not found', 'NOT_FOUND');
+        await checkStockQuantity(tx, input);
         const template = await saveInventoryDefaults(tx, input);
         await audit(tx, actor, 'schedule_inventory.saved', schedule.id);
         return template;
@@ -1356,13 +1373,7 @@ export function operations(db: s.Database, actor: Actor) {
           run.status === 'scheduled' && run.cutoffAt > (await clock(tx)),
           'Inventory is locked after the cutoff',
         );
-        const [item] = await tx
-          .select()
-          .from(s.produce)
-          .where(
-            s.networkWhere(tx, s.produce, eq(s.produce.id, input.produceId)),
-          );
-        ensure(item, 'Produce not found', 'NOT_FOUND');
+        await checkStockQuantity(tx, input);
         const [existing] = await tx
           .select()
           .from(s.inventory)
@@ -1663,13 +1674,14 @@ export function operations(db: s.Database, actor: Actor) {
               row.farm.active,
             'Item is not available for this run',
           );
+          ensureQuantity(item.quantity, row.produce.unit);
           ensure(
             row.inventory.quantity - row.inventory.reservedQuantity >=
               item.quantity,
             `${row.produce.name} has insufficient stock`,
             'CONFLICT',
           );
-          total += row.inventory.priceCents * item.quantity;
+          total += lineTotalCents(row.inventory.priceCents, item.quantity);
           return {
             inventoryId: item.inventoryId,
             quantity: item.quantity,
@@ -1942,6 +1954,7 @@ export function operations(db: s.Database, actor: Actor) {
         let quantity = 0;
         for (const item of items) {
           const allocation = supplied.get(item.id)!;
+          ensureQuantity(allocation.quantity, item.unit);
           ensure(
             allocation.quantity <= item.quantity,
             'Allocated quantity exceeds the customer order',
@@ -1978,7 +1991,11 @@ export function operations(db: s.Database, actor: Actor) {
             priority.get(a.orderId)! - priority.get(b.orderId)! ||
             a.id.localeCompare(b.id),
         );
-        let cumulative = 0;
+        // Count quarter units so the proportional split uses exact integers.
+        const totalSteps = BigInt(quantity / POUND_STEP);
+        const costThrough = (steps: bigint) =>
+          totalSteps ? (BigInt(input.totalCostCents) * steps) / totalSteps : 0n;
+        let cumulative = 0n;
         const now = await nextRecordVersion(
           tx,
           existing.map((purchase) => purchase.updatedAt),
@@ -1986,15 +2003,8 @@ export function operations(db: s.Database, actor: Actor) {
         const records = items.map((item) => {
           const bought = supplied.get(item.id)!.quantity;
           const before = cumulative;
-          cumulative += bought;
-          const cost = quantity
-            ? Number(
-                (BigInt(input.totalCostCents) * BigInt(cumulative)) /
-                  BigInt(quantity) -
-                  (BigInt(input.totalCostCents) * BigInt(before)) /
-                    BigInt(quantity),
-              )
-            : 0;
+          cumulative += BigInt(bought / POUND_STEP);
+          const cost = Number(costThrough(cumulative) - costThrough(before));
           return {
             orderItemId: item.id,
             quantity: bought,
@@ -2300,6 +2310,7 @@ export function operations(db: s.Database, actor: Actor) {
             ),
           );
         ensure(item, 'Order item not found', 'NOT_FOUND');
+        ensureQuantity(input.quantity, item.unit);
         ensure(
           input.quantity <= item.quantity,
           'Purchased quantity cannot exceed ordered quantity',

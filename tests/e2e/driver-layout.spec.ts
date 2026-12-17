@@ -146,7 +146,7 @@ for (const width of [320, 402, 1440]) {
             name: 'Rainbow carrots',
             description: 'Freshly harvested carrots',
             category: 'Vegetables',
-            unit: 'bunch',
+            unit: split ? 'lb' : 'bunch',
             priceCents: 350,
           })
           .returning();
@@ -202,7 +202,7 @@ for (const width of [320, 402, 1440]) {
             farmName: farm!.name,
             farmLocation: farm!.location,
             name: product!.name,
-            unit: 'bunch',
+            unit: product!.unit,
             quantity: 2,
             priceCents: 350,
           });
@@ -338,13 +338,16 @@ for (const width of [320, 402, 1440]) {
         if (split) {
           const qty = page.getByLabel('Combined quantity for Rainbow carrots');
           await qty.clear();
-          await qty.fill('5');
+          await qty.fill('4.75');
           await expect(
-            page.getByText('1 bunch short · Check split'),
+            page.getByText('1.25 lb short · Check split'),
           ).toBeVisible();
+          await expect(
+            page.getByLabel(/Allocate Rainbow carrots/).last(),
+          ).toHaveValue('0.75');
           await page.getByRole('button', { name: 'Find more orders' }).click();
           await page.getByRole('button', { name: 'Back to my trip' }).click();
-          await expect(qty).toHaveValue('5');
+          await expect(qty).toHaveValue('4.75');
           await expect(
             page.getByLabel('Combined cost for Rainbow carrots'),
           ).toHaveValue('15');
@@ -354,9 +357,12 @@ for (const width of [320, 402, 1440]) {
           .getByRole('button', { name: 'Record purchase', exact: true })
           .click();
         await expect(
-          page.getByText('Saved · ' + (split ? 5 : count * 2) + ' bunch', {
-            exact: false,
-          }),
+          page.getByText(
+            'Saved · ' + (split ? '4.75 lb' : count * 2 + ' bunch'),
+            {
+              exact: false,
+            },
+          ),
         ).toBeVisible();
         await capture('shop');
         await page.reload();
@@ -437,7 +443,7 @@ for (const width of [320, 402, 1440]) {
             'Gate locked. Call on arrival.',
           );
           await expect(partner.locator('.delivery-card')).toContainText(
-            '$8.50',
+            '$7.63',
           );
           await expect(partner.getByText('Hand off an order')).toHaveCount(0);
           await partner
@@ -452,7 +458,7 @@ for (const width of [320, 402, 1440]) {
             .click();
           await partner
             .getByRole('button', {
-              name: 'Collected $8.50 · Complete delivery',
+              name: 'Collected $7.63 · Complete delivery',
             })
             .click();
           await expect(

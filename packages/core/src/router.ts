@@ -8,6 +8,7 @@ import {
   ensure,
   claimBatchInput,
   combinedPurchaseInput,
+  quantityInput,
   customerProfileInput,
   driverProfileInput,
   userContactInput,
@@ -57,6 +58,7 @@ import {
 import { generateMarketRuns } from './jobs.js';
 import {
   availableMarketRuns,
+  availableQuantity,
   marketInventory,
   produceFilters,
   listProduce,
@@ -420,7 +422,7 @@ export const appRouter = t.router({
             .array(
               z.object({
                 inventoryId: z.uuid(),
-                quantity: z.number().int().min(1).max(1000),
+                quantity: quantityInput.positive().max(1000),
               }),
             )
             .min(1)
@@ -538,7 +540,7 @@ export const appRouter = t.router({
         z.object({
           orderId: z.uuid(),
           orderItemId: z.uuid(),
-          quantity: z.number().int().min(0).max(100000),
+          quantity: quantityInput.max(100000),
           totalCostCents: z.number().int().min(0).max(100000000),
         }),
       )
@@ -699,7 +701,7 @@ export const appRouter = t.router({
           reservedQuantity: s.inventory.reservedQuantity,
           priceCents: s.inventory.priceCents,
           active: s.inventory.active,
-          availableQuantity: sql<number>`${s.inventory.quantity} - ${s.inventory.reservedQuantity}`,
+          availableQuantity,
         })
         .from(s.inventory)
         .innerJoin(

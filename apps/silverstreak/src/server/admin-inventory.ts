@@ -1,4 +1,5 @@
 import { adminForm } from './admin';
+import { POUND_STEP } from '@market/api/quantities';
 import type { Admin } from './admin-workspace';
 export type Stock = Awaited<ReturnType<Admin['inventory']['query']>>[number];
 export type CatalogItem = Awaited<
@@ -43,13 +44,21 @@ export async function stockForm(request: Request) {
       throw new Error(
         'Enter a price from $0 to $10,000 with up to two decimal places.',
       );
-    if (!/^\d+$/.test(quantity) || numeric('quantity') > 100000)
-      throw new Error('Enter a whole quantity from 0 to 100,000.');
+    const amount = numeric('quantity');
+    if (
+      !quantity.trim() ||
+      amount < 0 ||
+      amount > 100000 ||
+      amount % POUND_STEP !== 0
+    )
+      throw new Error(
+        'Enter a quantity from 0 to 100,000. Use quarter-pound increments for items sold by weight.',
+      );
     return api.saveInventory.mutate({
       runId,
       produceId,
       expectedVersion,
-      quantity: numeric('quantity'),
+      quantity: amount,
       priceCents: cents('price'),
       active: draft.active,
       repeat: draft.repeat,

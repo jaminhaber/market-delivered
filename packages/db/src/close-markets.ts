@@ -71,7 +71,7 @@ export async function closeExpiredMarkets(
         const quantities = await tx
           .select({
             inventoryId: orderItems.inventoryId,
-            quantity: sql<number>`sum(${orderItems.quantity})::int`,
+            quantity: sql`sum(${orderItems.quantity})`.mapWith(Number),
           })
           .from(orderItems)
           .where(networkWhere(tx, orderItems, inArray(orderItems.orderId, ids)))

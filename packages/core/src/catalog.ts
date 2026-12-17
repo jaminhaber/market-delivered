@@ -39,6 +39,11 @@ export function availableMarketRuns(db: s.Database) {
     .limit(100);
 }
 
+export const availableQuantity =
+  sql`${s.inventory.quantity} - ${s.inventory.reservedQuantity}`.mapWith(
+    Number,
+  );
+
 export function marketInventory(
   db: s.Database,
   runIds: string[],
@@ -57,7 +62,7 @@ export function marketInventory(
       priceCents: s.inventory.priceCents,
       quantity: s.inventory.quantity,
       reservedQuantity: s.inventory.reservedQuantity,
-      availableQuantity: sql<number>`${s.inventory.quantity} - ${s.inventory.reservedQuantity}`,
+      availableQuantity,
       active: s.inventory.active,
       source: s.farms.name,
     })

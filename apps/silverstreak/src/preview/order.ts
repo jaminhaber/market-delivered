@@ -16,6 +16,7 @@ export function previewOrderCatalog(): PublicInventory {
   const startsAt = new Date(now + 24 * 3600000).toISOString();
   const endsAt = new Date(now + 29 * 3600000).toISOString();
   const runId = 'preview-market-run';
+  const orangesImage = '/images/silverstreak-oranges.png';
   return {
     runs: [
       {
@@ -38,7 +39,13 @@ export function previewOrderCatalog(): PublicInventory {
         id: 'preview-oranges',
         runId,
         produceId: 'preview-produce-oranges',
-        image: null,
+        image: {
+          id: 'preview-oranges-image',
+          altText: 'Navel oranges',
+          thumbnail: orangesImage,
+          card: orangesImage,
+          detail: orangesImage,
+        },
         name: 'Navel oranges',
         description: 'Sweet, seedless oranges.',
         category: 'Fruit',

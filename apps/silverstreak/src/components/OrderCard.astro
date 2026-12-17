@@ -1,5 +1,5 @@
 ---
-import { dateLabel, money, marketApi } from '../server/market';
+import { dateLabel, money, marketApi, orderItemLabel } from '../server/market';
 
 interface Props {
   order: Awaited<
@@ -46,8 +46,7 @@ const { order, timezone, showCustomer = false } = Astro.props;
   <ul>
     {order.items.map((item) => (
       <li>
-        {item.fulfilledQuantity ?? item.quantity} × {item.name} ·{' '}
-        {item.farmName}
+        {orderItemLabel(item)} · {item.farmName}
         {item.fulfilledQuantity !== null &&
           item.fulfilledQuantity < item.quantity && (
             <span>

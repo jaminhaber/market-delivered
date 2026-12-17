@@ -1060,6 +1060,24 @@ test('Silverstreak invitation, delivery details, order placement, cancellation, 
     active: true,
     repeat: false,
   });
+  const fruits = ['Silverstreak apples', 'Silverstreak pears'];
+  for (const name of fruits) {
+    const fruit = await ops.createProduce({
+      name,
+      description: '',
+      category: 'Fruit',
+      farmId: farm.id,
+      unit: 'lb',
+    });
+    await ops.saveInventory({
+      runId: run.id,
+      produceId: fruit.id,
+      priceCents: 350,
+      quantity: 0.25,
+      active: true,
+      repeat: false,
+    });
+  }
   const customerEmail = `shopper-${randomUUID()}@example.test`;
   const token = await invitation(customerEmail);
   await page.goto(silverOrigin + '/account?invite=' + token);
@@ -1113,7 +1131,17 @@ test('Silverstreak invitation, delivery details, order placement, cancellation, 
       name: 'Quantity for Fresh Silverstreak carrots',
     }),
   ).toHaveValue('2');
+  for (const name of fruits) {
+    const add = page.getByRole('button', {
+      name: 'Increase quantity for ' + name,
+    });
+    await add.click();
+    await expect(add).toBeDisabled();
+  }
+  // Each 87.5-cent line rounds separately on the live slip and at checkout.
+  await expect(receipt).toContainText('$13.76');
   await page.getByRole('button', { name: 'Review order', exact: true }).click();
+  await expect(receipt).toContainText('$13.76');
   const confirm = page.getByRole('button', {
     name: 'Confirm and place order',
     exact: true,
@@ -1130,7 +1158,7 @@ test('Silverstreak invitation, delivery details, order placement, cancellation, 
   await expect(page.getByRole('alert')).toContainText(
     'Prices or delivery details changed',
   );
-  await expect(receipt).toContainText('$17.00');
+  await expect(receipt).toContainText('$18.76');
   expect(
     await db.select().from(orders).where(eq(orders.runId, run.id)),
   ).toHaveLength(0);
@@ -1155,8 +1183,11 @@ test('Silverstreak invitation, delivery details, order placement, cancellation, 
   ).toHaveLength(1);
   await page.locator('.order-card > summary').click();
   await expect(
-    page.getByText('Estimated total: $17.00', { exact: true }),
+    page.getByText('Estimated total: $18.76', { exact: true }),
   ).toBeVisible();
+  await expect(page.locator('.order-card')).toContainText(
+    '0.25 lb Silverstreak apples',
+  );
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'Cancel order', exact: true }).click();
   await expect(page.getByRole('status')).toHaveText(
@@ -2205,7 +2236,7 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     await inventory
       .getByLabel('Price per sale unit ($)', { exact: true })
       .fill('3.50');
-    await inventory.getByLabel('Total quantity', { exact: true }).fill('10');
+    await inventory.getByLabel('Total quantity', { exact: true }).fill('10.25');
     await inventory
       .getByRole('button', { name: 'Add inventory', exact: true })
       .click();
@@ -2213,7 +2244,7 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
       .locator('.stock-row')
       .filter({ hasText: 'UI carrots' });
     await expect(stockRow.locator('summary')).toContainText('$3.50 / lb');
-    await expect(stockRow.locator('.summary-number')).toHaveText('10');
+    await expect(stockRow.locator('.summary-number')).toHaveText('10.25');
     await page.goto(silverOrigin + '/admin/produce?item=' + listingId);
     const editor = carrots.getByRole('form', { name: 'Edit UI carrots' });
     await expect(editor.getByLabel('Farm', { exact: true })).toBeDisabled();

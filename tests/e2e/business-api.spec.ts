@@ -287,6 +287,104 @@ test('concurrent orders cannot oversell, retries are idempotent, cancellation re
   await b.request.dispose();
 });
 
+test('quarter-pound orders reserve exact stock and split vendor costs across customers', async () => {
+  const { admin, farm, run, stock } = await setup();
+  const customer = await actor();
+  const driver = await actor('driver');
+  const runId = run.id;
+  const apples = await admin.rpc.admin.createProduce.mutate({
+    name: unique('Apples'),
+    description: '',
+    category: 'Fruit',
+    unit: 'lb',
+    farmId: farm.id,
+  });
+  const weight = await admin.rpc.admin.saveInventory.mutate({
+    runId,
+    produceId: apples.id,
+    priceCents: 350,
+    quantity: 1.25,
+  });
+  const order = (quantity: number, inventoryId = weight.id) =>
+    place(customer.rpc, {
+      runId,
+      requestId: randomUUID(),
+      items: [{ inventoryId, quantity }],
+    });
+  const available = async () =>
+    (await customer.rpc.markets.inventory.query({ id: runId })).find(
+      (row) => row.id === weight.id,
+    )!.availableQuantity;
+  await rejectCode(order(0.5, stock.id), 'BAD_REQUEST');
+  await rejectCode(order(0.3), 'BAD_REQUEST');
+  await rejectCode(order(0), 'BAD_REQUEST');
+  const first = await order(0.25);
+  const second = await order(0.75);
+  expect(first.estimatedTotalCents).toBe(588);
+  expect(second.estimatedTotalCents).toBe(763);
+  expect(await available()).toBe(0.25);
+  await rejectCode(order(0.5), 'CONFLICT');
+  const cancelled = await order(0.25);
+  expect(await available()).toBe(0);
+  await customer.rpc.orders.cancel.mutate({ id: cancelled.id });
+  expect(await available()).toBe(0.25);
+  await order(0.25); // Left unclaimed for automatic cancellation at close.
+  const pool = await driver.rpc.driver.orders.query({
+    view: 'available',
+    runId,
+  });
+  expect(pool.items.find((row) => row.id === first.id)?.itemCount).toBe(0.25);
+  await driver.rpc.driver.claimBatch.mutate({
+    runId,
+    orderIds: [first.id, second.id],
+  });
+  await closeCutoff(runId);
+  await driver.rpc.driver.startShoppingBatch.mutate({ runId });
+  const trip = await driver.rpc.driver.shoppingList.query({ runId });
+  const product = trip.vendors[0]!.items[0]!;
+  expect(product.requestedQuantity).toBe(1);
+  const purchase = await driver.rpc.driver.combinedPurchase.mutate({
+    runId,
+    inventoryId: weight.id,
+    quantity: 0.75,
+    totalCostCents: 200,
+    allocations: product.allocations.map((line) => ({
+      orderItemId: line.orderItemId,
+      quantity: line.orderId === first.id ? 0.25 : 0.5,
+      expectedPurchaseUpdatedAt: null,
+    })),
+  });
+  expect(purchase.allocations).toMatchObject([
+    { quantity: 0.25, totalCostCents: 66 },
+    { quantity: 0.5, totalCostCents: 134 },
+  ]);
+  await driver.rpc.driver.finishShoppingBatch.mutate({ runId });
+  const history = await customer.rpc.orders.mine.query();
+  expect(history.find((row) => row.id === first.id)).toMatchObject({
+    actualTotalCents: 588,
+    items: [{ unit: 'lb', quantity: 0.25, fulfilledQuantity: 0.25 }],
+  });
+  expect(history.find((row) => row.id === second.id)).toMatchObject({
+    actualTotalCents: 675,
+    items: [{ unit: 'lb', quantity: 0.75, fulfilledQuantity: 0.5 }],
+  });
+  await db
+    .update(marketRuns)
+    .set({ endsAt: new Date() })
+    .where(eq(marketRuns.id, runId));
+  await runCloseMarketsJob(
+    networkDatabase(db, TEST_NETWORK_ID, admin.id),
+    'cli',
+  );
+  const [row] = await db
+    .select()
+    .from(inventory)
+    .where(eq(inventory.id, weight.id));
+  expect(row!.reservedQuantity).toBe(1);
+  for (const person of [customer, driver, admin])
+    await person.request.dispose();
+});
+
 test('server enforces cutoffs, ownership, driver approval, and transitions', async () => {
   const { admin, run, stock } = await setup(),
     customer = await actor(),
@@ -427,6 +525,15 @@ test('customer responses hide operational data and retries protect reviewed deta
   await driver.rpc.driver.start.mutate({ id: placed.id });
   const line = (await driver.rpc.driver.detail.query({ id: placed.id }))
     .items[0]!;
+  await rejectCode(
+    driver.rpc.driver.purchase.mutate({
+      orderId: placed.id,
+      orderItemId: line.id,
+      quantity: 0.5,
+      totalCostCents: 100,
+    }),
+    'BAD_REQUEST',
+  );
   await driver.rpc.driver.purchase.mutate({
     orderId: placed.id,
     orderItemId: line.id,
@@ -2428,7 +2535,7 @@ test('fresh migrations create no network or implicit business ownership and rema
           'SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations',
         )
       ).rows[0]!.count,
-    ).toBe(10);
+    ).toBe(11);
     const { createServer } = await import('../../packages/core/src/server.js');
     const { bootstrapGlobalAdmin } =
       await import('../../packages/core/src/bootstrap.js');

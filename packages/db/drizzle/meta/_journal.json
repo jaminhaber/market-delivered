@@ -71,6 +71,13 @@
       "when": 1797441321398,
       "tag": "0009_storefront_credentials",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797549593210,
+      "tag": "0010_quarter_pound_quantities",
+      "breakpoints": true
     }
   ]
 }

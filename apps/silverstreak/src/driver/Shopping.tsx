@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { quantityStep } from '@market/api/quantities';
 import { rpc } from './api';
 import { count, money, units, type Action, type Trip, when } from './ui';
 
@@ -201,6 +202,8 @@ function PurchaseForm({
 }) {
   const { busy, act } = action;
   const lines = product.allocations;
+  const step = quantityStep(product.unit);
+  const inputMode = product.unit === 'lb' ? 'decimal' : 'numeric';
   const saved = lines.filter((line) => line.purchasedQuantity !== null);
   const allRecorded = saved.length === lines.length;
   const purchased = saved.reduce((n, line) => n + line.purchasedQuantity!, 0);
@@ -290,14 +293,14 @@ function PurchaseForm({
       )}
       <div className="combined-purchase-fields">
         <label>
-          Quantity bought
+          {product.unit === 'lb' ? 'Weight (lb)' : 'Quantity bought'}
           <input
             aria-label={`Combined quantity for ${product.name}`}
             type="number"
-            inputMode="numeric"
+            inputMode={inputMode}
             min={0}
             max={requested}
-            step={1}
+            step={step}
             required
             value={quantity}
             disabled={busy || locked}
@@ -347,10 +350,10 @@ function PurchaseForm({
               <input
                 aria-label={`Allocate ${product.name} to order ${line.orderId.slice(0, 8)}`}
                 type="number"
-                inputMode="numeric"
+                inputMode={inputMode}
                 min={0}
                 max={line.quantity}
-                step={1}
+                step={step}
                 required
                 value={allocations[line.orderItemId]}
                 disabled={busy || locked}

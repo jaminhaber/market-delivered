@@ -1,5 +1,6 @@
 ---
 import type { CatalogItem, Stock, StockDraft } from '../server/admin-inventory';
+import { POUND_STEP, quantityStep } from '@market/api/quantities';
 interface Props {
   action: string;
   runId: string;
@@ -37,10 +38,19 @@ const { action, runId, editable, canRepeat, item, options, selected, draft } =
       <h2>Add inventory</h2>
       <label>
         Produce
-        <select aria-label="Produce" name="produceId" required>
+        <select
+          aria-label="Produce"
+          name="produceId"
+          data-stock-produce
+          required
+        >
           <option value="">Choose produce</option>
           {options?.map((product) => (
-            <option value={product.id} selected={product.id === selected}>
+            <option
+              value={product.id}
+              data-unit={product.unit}
+              selected={product.id === selected}
+            >
               {product.name} · {product.farm} · {product.unit}
               {!product.farmActive && ' (inactive farm)'}
             </option>
@@ -68,11 +78,11 @@ const { action, runId, editable, canRepeat, item, options, selected, draft } =
       Total quantity
       <input
         type="number"
-        inputmode="numeric"
+        inputmode={item && item.unit !== 'lb' ? 'numeric' : 'decimal'}
         name="quantity"
         min={item?.reservedQuantity ?? 0}
         max="100000"
-        step="1"
+        step={item ? quantityStep(item.unit) : POUND_STEP}
         required
         readonly={!editable}
         value={draft?.quantity ?? item?.quantity}
@@ -119,3 +129,23 @@ const { action, runId, editable, canRepeat, item, options, selected, draft } =
     </div>
   )}
 </form>
+
+<script>
+  import { quantityStep } from '@market/api/quantities';
+
+  for (const select of document.querySelectorAll<HTMLSelectElement>(
+    '[data-stock-produce]',
+  )) {
+    const input = select.form?.querySelector<HTMLInputElement>(
+      'input[name="quantity"]',
+    );
+    if (!input) continue;
+    const sync = () => {
+      const unit = select.selectedOptions[0]?.dataset.unit ?? '';
+      input.step = String(quantityStep(unit));
+      input.inputMode = unit === 'lb' ? 'decimal' : 'numeric';
+    };
+    select.addEventListener('change', sync);
+    sync();
+  }
+</script>

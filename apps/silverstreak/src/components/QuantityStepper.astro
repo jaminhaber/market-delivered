@@ -1,29 +1,35 @@
 ---
+import { quantityStep } from '@market/api/quantities';
+
 interface Props {
   itemId: string;
   itemName: string;
+  unit: string;
   max: number;
   value: number;
 }
 
-const { itemId, itemName, max, value } = Astro.props;
+const { itemId, itemName, unit, max, value } = Astro.props;
+const byPound = unit === 'lb';
 const id = `quantity-${itemId}`;
 ---
 
 <div
   class:list={[
     'produce-quantity',
+    { 'by-pound': byPound },
     { 'quantity-enhanced': max > 0, 'quantity-empty': max > 0 && value === 0 },
   ]}
   data-quantity-stepper
 >
-  <label for={id}>Quantity</label>
+  <label for={id}>{byPound ? 'Weight (lb)' : 'Quantity'}</label>
   <div class="quantity-stepper">
     {max > 0 && (
       <button
         type="button"
         data-decrease
         aria-label={`Decrease quantity for ${itemName}`}
+        aria-description={byPound ? 'Remove a quarter pound' : undefined}
         aria-disabled={value <= 0}
       >
         <span aria-hidden="true">−</span>
@@ -32,10 +38,14 @@ const id = `quantity-${itemId}`;
     <input
       id={id}
       type="number"
-      inputmode="numeric"
+      inputmode={byPound ? 'decimal' : 'numeric'}
       aria-label={`Quantity for ${itemName}`}
+      aria-description={
+        byPound ? 'Enter pounds in quarter-pound increments' : undefined
+      }
       name={`quantity:${itemId}`}
       min="0"
+      step={quantityStep(unit)}
       max={max}
       value={value}
       disabled={max <= 0}
@@ -45,9 +55,15 @@ const id = `quantity-${itemId}`;
         type="button"
         data-increase
         aria-label={`Increase quantity for ${itemName}`}
+        aria-description={byPound ? 'Add a quarter pound' : undefined}
         aria-disabled={value >= max}
       >
         <span aria-hidden="true">+</span>
+        {byPound && (
+          <span class="weight-hint" aria-hidden="true">
+            ¼ lb
+          </span>
+        )}
       </button>
     )}
   </div>
@@ -65,13 +81,10 @@ const id = `quantity-${itemId}`;
 
     const sync = () => {
       const quantity = input.valueAsNumber;
+      // Keep the field open while someone types the leading zero in 0.25.
       const empty =
-        quantity === 0 || (!input.value && document.activeElement !== input);
-      if (
-        empty &&
-        (document.activeElement === decrease ||
-          document.activeElement === input)
-      ) {
+        (quantity === 0 || !input.value) && document.activeElement !== input;
+      if (empty && document.activeElement === decrease) {
         increase.focus();
       }
       stepper.classList.toggle('quantity-empty', empty);
@@ -120,6 +133,23 @@ const id = `quantity-${itemId}`;
     display: grid;
     grid-template-columns: 44px 34px 44px;
     border: 1px solid var(--ink);
+  }
+  .by-pound .quantity-stepper {
+    grid-template-columns: 44px 60px 44px;
+  }
+  .weight-hint {
+    display: none;
+  }
+  .by-pound.quantity-empty [data-increase] {
+    grid-column: 2 / 4;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+  }
+  .quantity-empty .weight-hint {
+    display: inline;
+    font: 600 17px var(--font-avenir);
   }
   .quantity-empty :is(input, [data-decrease]) {
     display: none;
@@ -170,6 +200,19 @@ const id = `quantity-${itemId}`;
     outline: 2px solid currentColor;
     outline-offset: -4px;
   }
+  @media (max-width: 680px) and (scripting: enabled) {
+    .quantity-empty label {
+      display: none;
+    }
+    .quantity-empty .quantity-stepper {
+      display: block;
+    }
+    .quantity-empty [data-increase] {
+      width: max-content;
+      min-width: 44px;
+      padding-inline: 8px;
+    }
+  }
   @media (scripting: none) {
     .quantity-enhanced .quantity-stepper {
       display: block;
@@ -178,7 +221,8 @@ const id = `quantity-${itemId}`;
     .quantity-enhanced label {
       visibility: visible;
     }
-    .quantity-stepper button {
+    .quantity-stepper button,
+    .by-pound.quantity-empty [data-increase] {
       display: none;
     }
     .quantity-enhanced .quantity-stepper input {

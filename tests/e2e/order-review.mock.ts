@@ -1,5 +1,32 @@
 import { expect, test } from '@playwright/test';
 
+test('mobile catalog labels fit beside a photo before and after adding an item', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto('/order?profile=complete');
+  const item = page
+    .locator('.catalog-item')
+    .filter({ hasText: 'Navel oranges' });
+  await expect(item.locator('.produce-photo')).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+
+  async function checkLabels() {
+    for (const selector of ['h3', '.produce-price']) {
+      const lines = await item.locator(selector).evaluate((el) => {
+        const lineHeight = parseFloat(getComputedStyle(el).lineHeight);
+        return Math.round(el.getBoundingClientRect().height / lineHeight);
+      });
+      expect(lines, selector).toBe(1);
+    }
+  }
+
+  await checkLabels();
+  await item.getByRole('button', { name: /Increase quantity/ }).click();
+  await expect(item.getByRole('spinbutton')).toBeVisible();
+  await checkLabels();
+});
+
 for (const profile of ['complete', 'incomplete'] as const) {
   for (const width of [320, 1440]) {
     test(`order review with ${profile} profile at ${width}px`, async ({
@@ -22,18 +49,20 @@ for (const profile of ['complete', 'incomplete'] as const) {
       await expect(review).toBeHidden();
       await expect(decrease).toBeHidden();
       await expect(quantity).toBeHidden();
+      await expect(increase).toContainText('¼ lb');
       await increase.click();
-      await expect(quantity).toHaveValue('1');
+      await expect(quantity).toHaveValue('0.25');
+      await expect(quantity).toHaveAttribute('inputmode', 'decimal');
       await expect(review).toBeVisible();
       if (width === 320) await expect(review).toBeInViewport({ ratio: 1 });
       await expect(liveSlip.locator('tr.blank:visible')).toHaveCount(4);
       await expect(
-        liveSlip.getByRole('row', { name: /Estimated total.*\$8\.50/ }),
+        liveSlip.getByRole('row', { name: /Estimated total.*\$5\.88/ }),
       ).toBeVisible();
       await increase.press('Enter');
-      await expect(quantity).toHaveValue('2');
+      await expect(quantity).toHaveValue('0.5');
       await expect(
-        liveSlip.getByRole('row', { name: /Estimated total.*\$12\.00/ }),
+        liveSlip.getByRole('row', { name: /Estimated total.*\$6\.75/ }),
       ).toBeVisible();
       await decrease.click();
       await decrease.press('Enter');
@@ -43,9 +72,14 @@ for (const profile of ['complete', 'incomplete'] as const) {
       await expect(review).toBeHidden();
       await expect(increase).toBeFocused();
       await increase.click();
+      await quantity.fill('0.3');
+      await expect(liveSlip).toBeHidden();
+      await quantity.clear();
+      await quantity.pressSequentially('0.75');
+      await expect(quantity).toHaveValue('0.75');
       await quantity.fill('30');
       await expect(increase).toBeDisabled();
-      await quantity.fill('2');
+      await quantity.fill('1.25');
       await expect(increase).toBeEnabled();
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
@@ -64,10 +98,10 @@ for (const profile of ['complete', 'incomplete'] as const) {
       await expect(slip.getByText(/^Delivery · /)).toBeVisible();
       const items = slip.getByRole('table', { name: 'Itemized order' });
       await expect(
-        items.getByRole('row', { name: /Navel oranges.*2.*\$7\.00/ }),
+        items.getByRole('row', { name: /Navel oranges.*1\.25.*\$4\.38/ }),
       ).toBeVisible();
       await expect(
-        items.getByRole('row', { name: /Estimated total.*\$12\.00/ }),
+        items.getByRole('row', { name: /Estimated total.*\$9\.38/ }),
       ).toBeVisible();
 
       if (profile === 'complete') {
@@ -106,7 +140,7 @@ for (const profile of ['complete', 'incomplete'] as const) {
       });
 
       await page.getByRole('button', { name: 'Edit order' }).click();
-      await expect(quantity).toHaveValue('2');
+      await expect(quantity).toHaveValue('1.25');
       await expect(liveSlip).toBeVisible();
       await expect(review).toBeVisible();
     });

@@ -1,6 +1,7 @@
 ---
 import PaperTexture from './PaperTexture.astro';
 import { money } from '../server/market';
+import { lineTotalCents } from '@market/api/quantities';
 
 interface Amount {
   label: string;
@@ -112,7 +113,9 @@ const Title = live ? 'h2' : 'h1';
             </small>
           </th>
           <td>{item.selectedQuantity}</td>
-          <td>{money(item.priceCents * item.selectedQuantity)}</td>
+          <td>
+            {money(lineTotalCents(item.priceCents, item.selectedQuantity))}
+          </td>
         </tr>
       ))}
       {Array.from({ length: live ? paddingRows : blankRows }, (_, index) => (
@@ -302,11 +305,11 @@ const Title = live ? 'h2' : 'h1';
   }
 
   .item-column {
-    width: 62%;
+    width: 56%;
   }
 
   .quantity-column {
-    width: 14%;
+    width: max(17%, 54px);
   }
 
   th,
@@ -330,7 +333,8 @@ const Title = live ? 'h2' : 'h1';
     border-left: 1px solid var(--slip-rule);
   }
 
-  td:nth-child(2) {
+  :is(th, td):nth-child(2) {
+    padding-inline: 2px;
     text-align: center;
   }
 
@@ -394,6 +398,8 @@ const Title = live ? 'h2' : 'h1';
 </style>
 
 <script>
+  import { lineTotalCents } from '@market/api/quantities';
+
   const currency = new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
@@ -441,9 +447,10 @@ const Title = live ? 'h2' : 'h1';
         const quantity = input.valueAsNumber;
         row.hidden = !selectedInputs.has(input);
         if (row.hidden) continue;
-        subtotal += cents * quantity;
+        const amount = lineTotalCents(cents, quantity);
+        subtotal += amount;
         row.cells[1].textContent = String(quantity);
-        row.cells[2].textContent = currency.format((cents * quantity) / 100);
+        row.cells[2].textContent = currency.format(amount / 100);
       }
       blankRows.forEach((row, index) => {
         row.hidden = index + selectedInputs.size >= blankRows.length;

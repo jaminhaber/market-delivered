@@ -1,7 +1,8 @@
 ---
 import AdminEditLabel from './AdminEditLabel.astro';
+import { lineTotalCents } from '@market/api/quantities';
 import { orderStatuses, type Order, type Driver } from '../server/admin-orders';
-import { dateLabel, money } from '../server/market';
+import { dateLabel, money, orderItemLabel } from '../server/market';
 import { shortDate, type MarketDate } from '../server/admin-workspace';
 interface Props {
   order: Order;
@@ -97,9 +98,7 @@ const delivery = new Intl.DateTimeFormat('en-US', {
         {order.items.map((item) => (
           <li>
             <div>
-              <strong>
-                {item.fulfilledQuantity ?? item.quantity} × {item.name}
-              </strong>
+              <strong>{orderItemLabel(item)}</strong>
               <p>
                 {item.farmName} · {money(item.priceCents)} / {item.unit}
               </p>
@@ -114,7 +113,10 @@ const delivery = new Intl.DateTimeFormat('en-US', {
             {!noCharge && (
               <span>
                 {money(
-                  (item.fulfilledQuantity ?? item.quantity) * item.priceCents,
+                  lineTotalCents(
+                    item.priceCents,
+                    item.fulfilledQuantity ?? item.quantity,
+                  ),
                 )}
               </span>
             )}

@@ -704,7 +704,7 @@ h1 em {
 }
 .catalog-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 124px;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: clamp(12px, 2vw, 36px);
   align-items: center;
   max-width: 580px;
@@ -740,7 +740,7 @@ h1 em {
   mask-position: 79px center;
 }
 .catalog-item.has-image {
-  grid-template-columns: clamp(64px, 8vw, 150px) minmax(0, 1fr) 124px;
+  grid-template-columns: clamp(64px, 8vw, 150px) minmax(0, 1fr) auto;
 }
 .catalog-item.browse-only {
   grid-template-columns: minmax(0, 1fr);
@@ -1001,6 +1001,21 @@ h1 em {
 @media (max-width: 680px) {
   .market-catalog {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .catalog-item {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: max(8px, 2vw);
+  }
+  .produce-photo {
+    width: 64px;
+  }
+  .produce-description {
+    /* Let the stepper wrap below the details before it crowds the name. */
+    flex: 1 1 8rem;
+  }
+  .produce-quantity {
+    margin-inline-start: auto;
   }
   .market-sign-in {
     top: auto;

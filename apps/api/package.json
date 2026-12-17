@@ -5,6 +5,7 @@
   "exports": {
     "./router": "./src/router.ts",
     "./checkout": "./src/checkout.ts",
+    "./quantities": "./src/quantities.ts",
     "./proxy-identity": "./src/proxy-identity.ts"
   },
   "scripts": {

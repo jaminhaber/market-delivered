@@ -368,9 +368,9 @@ const driverSummaryColumns = (actor: Actor) => ({
   deliveryFeeCents: s.orders.deliveryFeeCents,
   createdAt: s.orders.createdAt,
   itemCount:
-    sql<number>`coalesce((select sum(quantity)::int from order_items where order_id = ${s.orders.id}),0)`.as(
-      'item_count',
-    ),
+    sql`coalesce((select sum(quantity) from order_items where order_id = ${s.orders.id}),0)`
+      .mapWith(Number)
+      .as('item_count'),
 });
 function driverOrderFilter(
   actor: Actor,

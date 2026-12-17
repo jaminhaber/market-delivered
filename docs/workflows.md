@@ -10,6 +10,9 @@
 - `/account` supports sign-in, password recovery, sign-out, and delivery details.
 - `/order` lists open market dates and available inventory. The API calculates
   prices, validates the saved address and cutoff, and reserves stock atomically.
+  Items priced per pound use ¼ lb steps for orders, stock, and purchases.
+  Enter 0.25 for ¼ lb, 0.5 for ½ lb, or 1.75 for 1¾ lb. Other units require
+  whole quantities. Each line rounds to the nearest cent before adding delivery.
 - `/orders` shows order items, estimates/final totals, fulfillment state, and eligible
   cancellations. Cash is collected on delivery; this stack does not charge a card.
 

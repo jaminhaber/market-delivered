@@ -5,6 +5,7 @@ import Button from '../components/Button.astro';
 import ArrowUpRight from '../components/ArrowUpRight.astro';
 import { TRPCClientError } from '@trpc/client';
 import { checkoutReview } from '@market/api/checkout';
+import { lineTotalCents, validQuantity } from '@market/api/quantities';
 import { randomUUID } from 'node:crypto';
 import Site from '../layouts/Site.astro';
 import { marketApi, messageFor, money, dateLabel } from '../server/market';
@@ -100,11 +101,10 @@ try {
       for (const item of items) {
         const stock = inventory.find((stock) => stock.id === item.inventoryId);
         if (
-          !Number.isInteger(item.quantity) ||
-          item.quantity < 1 ||
-          item.quantity > 1000 ||
           !stock ||
           !stock.active ||
+          !validQuantity(item.quantity, stock.unit) ||
+          item.quantity > 1000 ||
           item.quantity > stock.availableQuantity
         ) {
           throw new Error(
@@ -140,7 +140,7 @@ const lines = inventory
   .filter((item) => (quantities.get(item.id) || 0) > 0)
   .map((item) => ({ ...item, selectedQuantity: quantities.get(item.id)! }));
 const subtotal = lines.reduce(
-  (sum, item) => sum + item.priceCents * item.selectedQuantity,
+  (sum, item) => sum + lineTotalCents(item.priceCents, item.selectedQuantity),
   0,
 );
 const customer = me?.customer;
@@ -370,6 +370,7 @@ const slipDetails = selected && {
                         <QuantityStepper
                           itemId={item.id}
                           itemName={item.name}
+                          unit={item.unit}
                           max={Math.max(
                             0,
                             Math.min(1000, item.availableQuantity),

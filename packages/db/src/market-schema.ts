@@ -7,6 +7,7 @@ import {
   unique,
   index,
   integer,
+  numeric,
   pgEnum,
   pgTable,
   primaryKey,
@@ -21,6 +22,8 @@ import { user } from './auth-schema.js';
 import { farms, produce } from './schema.js';
 const created = () =>
   timestamp('created_at', { withTimezone: true }).defaultNow().notNull();
+const quantityColumn = (name: string) =>
+  numeric(name, { precision: 12, scale: 2, mode: 'number' });
 // Store the entered address separately from the geocoder match; coordinates are approximate.
 const deliveryAddressColumns = () => ({
   googlePlaceId: text('google_place_id'),
@@ -158,8 +161,8 @@ export const inventory = pgTable(
       .notNull()
       .references(() => produce.id),
     priceCents: integer('price_cents').notNull(),
-    quantity: integer('quantity').notNull(),
-    reservedQuantity: integer('reserved_quantity').notNull().default(0),
+    quantity: quantityColumn('quantity').notNull(),
+    reservedQuantity: quantityColumn('reserved_quantity').notNull().default(0),
     active: boolean('active').notNull().default(true),
   },
   (t) => [
@@ -176,6 +179,10 @@ export const inventory = pgTable(
       foreignColumns: [produce.networkId, produce.id],
     }),
     uniqueIndex('inventory_run_produce_unique').on(t.runId, t.produceId),
+    check(
+      'inventory_quantity_step',
+      sql`${t.quantity} % 0.25 = 0 AND ${t.reservedQuantity} % 0.25 = 0`,
+    ),
     check(
       'inventory_valid',
       sql`${t.quantity} >= 0 AND ${t.reservedQuantity} >= 0 AND ${t.reservedQuantity} <= ${t.quantity} AND ${t.priceCents} >= 0`,
@@ -303,9 +310,9 @@ export const orderItems = pgTable(
     farmLocation: text('farm_location').notNull(),
     name: text('name').notNull(),
     unit: text('unit').notNull(),
-    quantity: integer('quantity').notNull(),
+    quantity: quantityColumn('quantity').notNull(),
     priceCents: integer('price_cents').notNull(),
-    fulfilledQuantity: integer('fulfilled_quantity'),
+    fulfilledQuantity: quantityColumn('fulfilled_quantity'),
     actualCostCents: integer('actual_cost_cents'),
     packedAt: timestamp('packed_at', { withTimezone: true }),
   },
@@ -333,6 +340,11 @@ export const orderItems = pgTable(
     uniqueIndex('order_inventory_unique').on(t.orderId, t.inventoryId),
     index('order_items_inventory_idx').on(t.inventoryId),
     check(
+      'order_item_quantity_step',
+      sql`${t.quantity} % (CASE WHEN ${t.unit} = 'lb' THEN 0.25 ELSE 1 END) = 0
+          AND coalesce(${t.fulfilledQuantity}, 0) % (CASE WHEN ${t.unit} = 'lb' THEN 0.25 ELSE 1 END) = 0`,
+    ),
+    check(
       'order_item_valid',
       sql`${t.quantity} > 0 AND ${t.priceCents} >= 0 AND (${t.fulfilledQuantity} IS NULL OR ${t.fulfilledQuantity} BETWEEN 0 AND ${t.quantity}) AND (${t.actualCostCents} IS NULL OR ${t.actualCostCents} >= 0)`,
     ),
@@ -345,7 +357,7 @@ export const purchases = pgTable(
     orderItemId: uuid('order_item_id')
       .primaryKey()
       .references(() => orderItems.id),
-    quantity: integer('quantity').notNull(),
+    quantity: quantityColumn('quantity').notNull(),
     totalCostCents: integer('total_cost_cents').notNull(),
     recordedBy: text('recorded_by')
       .notNull()
@@ -360,6 +372,7 @@ export const purchases = pgTable(
       columns: [t.networkId, t.orderItemId],
       foreignColumns: [orderItems.networkId, orderItems.id],
     }),
+    check('purchase_quantity_step', sql`${t.quantity} % 0.25 = 0`),
     check(
       'purchase_valid',
       sql`${t.quantity} >= 0 AND ${t.totalCostCents} >= 0 AND (${t.quantity} > 0 OR ${t.totalCostCents} = 0)`,
@@ -475,7 +488,7 @@ export const scheduleInventory = pgTable(
       .notNull()
       .references(() => produce.id),
     priceCents: integer('price_cents').notNull(),
-    quantity: integer('quantity').notNull(),
+    quantity: quantityColumn('quantity').notNull(),
     active: boolean('active').notNull().default(true),
   },
   (t) => [
@@ -494,6 +507,7 @@ export const scheduleInventory = pgTable(
       t.networkId,
       t.produceId,
     ),
+    check('schedule_inventory_quantity_step', sql`${t.quantity} % 0.25 = 0`),
     check(
       'schedule_inventory_valid',
       sql`${t.priceCents} BETWEEN 0 AND 1000000 AND ${t.quantity} BETWEEN 0 AND 100000`,

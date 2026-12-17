@@ -126,6 +126,17 @@ export function messageFor(error: unknown) {
     return 'The shop is temporarily unavailable. Please try again shortly.';
   return message;
 }
+export function orderItemLabel(item: {
+  name: string;
+  unit: string;
+  quantity: number;
+  fulfilledQuantity: number | null;
+}) {
+  const amount = item.fulfilledQuantity ?? item.quantity;
+  return item.unit === 'lb'
+    ? `${amount} lb ${item.name}`
+    : `${amount} × ${item.name}`;
+}
 export const money = (cents: number) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(
     cents / 100,

@@ -56,6 +56,7 @@ import { resolveOAuth, type OAuthSource } from '@market/core/oauth-routes';
 import type { ServerConfig } from '@market/core/server';
 import { orderDetails, recentJobRuns } from '@market/core/queries';
 import { generateMarketRuns } from '@market/core/jobs';
+import { availableQuantity } from '@market/core/catalog';
 
 const result = (value: unknown): CallToolResult => ({
   content: [{ type: 'text', text: JSON.stringify(value) }],
@@ -197,7 +198,7 @@ export function registerMcp(
                 category: s.produce.category,
                 source: s.farms.name,
                 location: s.farms.location,
-                availableQuantity: sql<number>`${s.inventory.quantity} - ${s.inventory.reservedQuantity}`,
+                availableQuantity,
               })
               .from(s.inventory)
               .innerJoin(
