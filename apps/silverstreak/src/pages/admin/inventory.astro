@@ -1,223 +1,395 @@
 ---
-import Button from '../../components/Button.astro';
 import AdminLayout from '../../layouts/AdminLayout.astro';
-import { adminRequest, adminForm, type AdminApi } from '../../server/admin';
+import AdminDirectoryAdd from '../../components/AdminDirectoryAdd.astro';
+import AdminDirectoryList from '../../components/AdminDirectoryList.astro';
+import AdminDirectorySearch from '../../components/AdminDirectorySearch.astro';
+import AdminDirectoryViews from '../../components/AdminDirectoryViews.astro';
+import AdminEditLabel from '../../components/AdminEditLabel.astro';
+import AdminStockForm from '../../components/AdminStockForm.astro';
+import { adminRequest } from '../../server/admin';
+import { directoryId } from '../../server/admin-directory';
+import {
+  availability,
+  inventoryViews,
+  stockForm,
+  type Stock,
+  type CatalogItem,
+} from '../../server/admin-inventory';
+import {
+  adminFilters,
+  dateOption,
+  dateOptions,
+  pageContaining,
+  matches,
+  type MarketDate,
+} from '../../server/admin-workspace';
 import { messageFor, money, dateLabel } from '../../server/market';
 
 const admin = await adminRequest(Astro);
 if (admin.response) return admin.response;
 const { authorized } = admin;
+const params = Astro.url.searchParams;
+const path = '/admin/inventory';
+const requested = directoryId(params.get('run'));
+const linked = directoryId(params.get('produceId'));
+const saved = directoryId(params.get('savedStock'));
 let error = admin.error;
-let runs: Awaited<ReturnType<AdminApi['admin']['runs']['query']>> = [];
-let produce: Awaited<ReturnType<AdminApi['produce']['list']['query']>> = [];
-let stock: Awaited<ReturnType<AdminApi['admin']['inventory']['query']>> = [];
-let runId = Astro.url.searchParams.get('run') || '';
-try {
-  if (admin.api) {
-    const api = admin.api;
-    if (Astro.request.method === 'POST') {
-      const { form, field, numeric, cents } = await adminForm(Astro.request, [
-        'inventory',
-      ]);
-      runId = field('runId');
-      await api.admin.saveInventory.mutate({
-        runId,
-        produceId: field('produceId'),
-        quantity: numeric('quantity'),
-        priceCents: cents('price'),
-        active: form.has('active'),
-        repeat: form.has('repeat'),
+let dates: MarketDate[] = [];
+let catalog: CatalogItem[] = [];
+let stock: Stock[] = [];
+let form: Awaited<ReturnType<typeof stockForm>> | undefined;
+let loaded = false;
+let date: MarketDate | undefined;
+if (admin.api) {
+  const api = admin.api.admin;
+  if (Astro.request.method === 'POST') {
+    try {
+      form = await stockForm(Astro.request);
+      if (!requested || form.runId !== requested)
+        throw new Error('Choose the market date again before saving.');
+      const updated = await form.save(api);
+      const { url } = adminFilters(path, params, inventoryViews, {
+        run: requested,
       });
-      const next = new URL(Astro.url);
-      next.searchParams.set('saved', '1');
-      next.searchParams.set('run', runId);
-      return Astro.redirect(next.pathname + next.search, 303);
+      return Astro.redirect(
+        url({ savedStock: updated.produceId, page: '' }),
+        303,
+      );
+    } catch (problem) {
+      error = messageFor(problem);
     }
-    [runs, produce] = await Promise.all([
-      api.admin.runs.query(),
-      api.produce.list.query(),
-    ]);
-    runId ||= runs[0]?.run.id || '';
-    if (runId && !runs.some((item) => item.run.id === runId))
-      throw new Error('Choose an available market date.');
-    if (runId) stock = await api.admin.inventory.query({ id: runId });
   }
-} catch (problem) {
-  error = messageFor(problem);
+  try {
+    [dates, catalog] = await Promise.all([
+      api.marketDates.query(),
+      api.inventoryCatalog.query(),
+    ]);
+    dates = dateOptions(dates);
+    date = params.has('run')
+      ? dates.find((row) => row.id === requested)
+      : dates[0];
+    if (!date && params.has('run'))
+      error ||= 'Choose an available market date.';
+    if (date) stock = await api.inventory.query({ id: date.id });
+    loaded = true;
+  } catch (problem) {
+    error ||= messageFor(problem);
+  }
 }
-const selectedRun = runs.find((item) => item.run.id === runId);
-const inventoryEditable =
-  selectedRun?.run.status === 'scheduled' &&
-  new Date(selectedRun.run.cutoffAt) > new Date();
-const canRepeat = inventoryEditable && selectedRun.run.scheduleId;
+const runId = date?.id || '';
+const {
+  view,
+  search,
+  url,
+  filtered,
+  page: requestedPage,
+  limit,
+} = adminFilters(path, params, inventoryViews, { run: runId });
+const products = new Map(catalog.map((item) => [item.id, item]));
+const inStock = new Set(stock.map((item) => item.produceId));
+const options = catalog.filter((item) => !inStock.has(item.id));
+const editable =
+  date?.status === 'scheduled' && new Date(date.cutoffAt) > new Date();
+const canRepeat = editable && !!date?.scheduleId;
+const canAdd = editable && !!options.length && loaded;
+const selected = directoryId(form?.produceId ?? null) || saved || linked;
+const product = selected && products.get(selected);
+const adding = !!(
+  canAdd &&
+  (params.has('add') || (product && !inStock.has(product.id)))
+);
+const rows = stock.filter((item) => {
+  const product = products.get(item.produceId);
+  return (
+    matches(search, item.name, product?.farm || '') &&
+    (view === 'all' ||
+      (view === 'reserved'
+        ? item.reservedQuantity > 0
+        : view === availability(item, product)))
+  );
+});
+const index = rows.findIndex((row) => row.produceId === selected);
+const { page, offset } = pageContaining(index, requestedPage, limit);
+if (loaded && offset && offset >= rows.length && !error)
+  return Astro.redirect(url({ page: '' }), 303);
+const base = `/admin/inventory?run=${runId}#admin-heading`;
+const action = url({ page: page > 1 ? String(page) : '' });
 ---
 
-<AdminLayout title="Inventory" authorized={authorized} error={error}>
-  <p>
-    Set stock and prices for a market date. Existing reservations are preserved.
-  </p>
-  <form method="get" class="market-picker">
-    <label>
-      Market date
-      <select aria-label="Market date" name="run">
-        {runs.map(({ run, market }) => (
-          <option value={run.id} selected={run.id === runId}>
-            {market.name} — {dateLabel(run.startsAt, market.timezone)} ·{' '}
-            {run.status}
-          </option>
-        ))}
-      </select>
-    </label>
-    <Button disabled={!runs.length}>View inventory</Button>
-  </form>
-  {!runs.length && (
-    <p>
-      No market dates yet. Add weekly hours in Markets or run the scheduling
-      job.
-    </p>
-  )}
-  {selectedRun && (
-    <p>
-      Ordering cutoff:{' '}
-      {dateLabel(selectedRun.run.cutoffAt, selectedRun.market.timezone)}.
-    </p>
-  )}
-  {selectedRun && !inventoryEditable && (
-    <p>
-      Ordering has closed or this market date is underway. Inventory is
-      read-only.
-    </p>
-  )}
-  {canRepeat && (
-    <p>
-      Repeating an item updates later open dates on this weekly schedule. Dates
-      with custom prices, quantities, or availability keep those settings.
-    </p>
-  )}
-  {inventoryEditable &&
-    produce.some((item) => !stock.some((row) => row.produceId === item.id)) && (
-      <details class="admin-record">
-        <summary>Add an item to this date</summary>
+<AdminLayout title="Inventory" {authorized} {error}>
+  <Fragment slot="actions">
+    {canAdd ? (
+      <AdminDirectoryAdd
+        href={url({ add: '1' })}
+        target="add-stock"
+        expanded={adding}
+      >
+        Add item
+      </AdminDirectoryAdd>
+    ) : (
+      editable &&
+      loaded && (
+        <a class="primary" href="/admin/produce?add=1#admin-heading">
+          Add produce
+        </a>
+      )
+    )}
+  </Fragment>
+  <div class="admin-directory work-list inventory-directory">
+    {loaded && dates.length > 0 && (
+      <div class="filter-line">
         <form
-          method="post"
-          class="shop-form admin-edit-form"
-          aria-label="Add inventory"
+          method="get"
+          class="date-picker"
+          action="/admin/inventory#admin-heading"
         >
-          <input type="hidden" name="intent" value="inventory" />
-          <input type="hidden" name="runId" value={runId} />
+          {linked && <input type="hidden" name="produceId" value={linked} />}
           <label>
-            Produce
-            <select aria-label="Produce" name="produceId">
-              {produce
-                .filter(
-                  (item) => !stock.some((row) => row.produceId === item.id),
-                )
-                .map((item) => (
-                  <option value={item.id}>
-                    {item.name} · {item.farm.name}
-                  </option>
-                ))}
+            Market date
+            <select
+              aria-label="Market date"
+              name="run"
+              required
+              data-auto-submit
+            >
+              {!date && <option value="">Choose a date</option>}
+              {dates.map((d) => (
+                <option selected={d.id === runId} value={d.id}>
+                  {dateOption(d)}
+                </option>
+              ))}
             </select>
           </label>
-          <label>
-            Price per sale unit ($)
-            <input
-              type="number"
-              name="price"
-              min="0"
-              max="10000"
-              step="0.01"
-              required
-            />
-          </label>
-          <label>
-            Total quantity
-            <input
-              type="number"
-              name="quantity"
-              min="0"
-              max="100000"
-              step="1"
-              required
-            />
-          </label>
-          <label class="admin-checkbox">
-            <input type="checkbox" name="active" checked />
-            Available for ordering
-          </label>
-          {canRepeat && (
-            <label class="admin-checkbox">
-              <input type="checkbox" name="repeat" />
-              Use these defaults for future dates
-            </label>
-          )}
-          <Button>Add inventory</Button>
+          <noscript>
+            <button class="plain">View inventory</button>
+          </noscript>
         </form>
-      </details>
-    )}
-  {stock.map((item) => (
-    <details class="admin-record">
-      <summary>
-        {item.name} · {money(item.priceCents)} / {item.unit} ·{' '}
-        {item.availableQuantity} available
-        {!item.active && ' · Inactive'}
-      </summary>
-      <form
-        method="post"
-        class="shop-form admin-edit-form"
-        aria-label={`Inventory for ${item.name}`}
-      >
-        <input type="hidden" name="intent" value="inventory" />
-        <input type="hidden" name="runId" value={runId} />
-        <input type="hidden" name="produceId" value={item.produceId} />
-        <p>
-          {item.reservedQuantity} reserved. Total quantity includes
-          reservations.
-        </p>
-        <label>
-          Price per sale unit ($)
-          <input
-            type="number"
-            name="price"
-            min="0"
-            max="10000"
-            step="0.01"
-            value={(item.priceCents / 100).toFixed(2)}
-            readonly={!inventoryEditable}
-            required
-          />
-        </label>
-        <label>
-          Total quantity
-          <input
-            type="number"
-            name="quantity"
-            min={item.reservedQuantity}
-            max="100000"
-            step="1"
-            value={item.quantity}
-            readonly={!inventoryEditable}
-            required
-          />
-        </label>
-        <label class="admin-checkbox">
-          <input
-            type="checkbox"
-            name="active"
-            checked={item.active}
-            disabled={!inventoryEditable}
-          />
-          Available for ordering
-        </label>
-        {canRepeat && (
-          <label class="admin-checkbox">
-            <input type="checkbox" name="repeat" />
-            Use these defaults for future dates
-          </label>
+        {date && (
+          <div class="date-facts">
+            <strong>{date.name}</strong>
+            <span class="secondary">
+              {editable
+                ? 'Ordering closes ' + dateLabel(date.cutoffAt, date.timezone)
+                : date.status === 'cancelled'
+                  ? 'Read-only · Market date cancelled'
+                  : 'Read-only · Ordering has closed'}
+            </span>
+          </div>
         )}
-        <Button disabled={!inventoryEditable}>Save inventory</Button>
-      </form>
-    </details>
-  ))}
-  {selectedRun && !stock.length && <p>No inventory for this date yet.</p>}
+      </div>
+    )}
+    {loaded && !dates.length && (
+      <div class="empty">
+        <strong>No market dates yet.</strong>
+        <p>
+          <a class="inline-link" href="/admin/markets">
+            Add weekly hours
+          </a>{' '}
+          or{' '}
+          <a class="inline-link" href="/admin/jobs">
+            run scheduling
+          </a>{' '}
+          to create dates.
+        </p>
+      </div>
+    )}
+    {loaded && date && (
+      <>
+        {saved && product && !error && (
+          <p class="feedback" role="status">
+            {product.name} inventory saved.
+            <a
+              class="plain"
+              href={
+                index >= 0
+                  ? `#stock-${saved}`
+                  : `/admin/inventory?run=${runId}&produceId=${saved}#stock-${saved}`
+              }
+            >
+              View item
+            </a>
+          </p>
+        )}
+        {linked && !product && (
+          <p class="feedback">This listing is no longer available.</p>
+        )}
+        {product && !editable && !inStock.has(product.id) && (
+          <p class="feedback">
+            {product.name} from {product.farm} is not listed on this date.
+          </p>
+        )}
+        {canAdd && (
+          <div id="add-stock" class="directory-create" hidden={!adding}>
+            <AdminStockForm
+              {runId}
+              {editable}
+              {canRepeat}
+              {options}
+              {selected}
+              {action}
+              draft={form && !form.expectedVersion ? form.draft : undefined}
+            />
+          </div>
+        )}
+        <div class="toolbar">
+          <AdminDirectoryViews
+            label="Inventory views"
+            views={inventoryViews}
+            {view}
+            {url}
+          />
+          <form
+            role="search"
+            method="get"
+            aria-label="Filter inventory"
+            action="/admin/inventory#admin-heading"
+          >
+            <input type="hidden" name="run" value={runId} />
+            {view !== 'all' && <input type="hidden" name="view" value={view} />}
+            <AdminDirectorySearch
+              label="Search inventory"
+              placeholder="Produce or farm name"
+              maxlength={150}
+              value={search}
+            />
+          </form>
+        </div>
+        <AdminDirectoryList
+          label="Inventory"
+          columns={['Produce', 'Price', 'Reserved', 'Available', 'Status']}
+          total={rows.length}
+          {page}
+          {limit}
+          {url}
+          clear={filtered ? base : undefined}
+          empty={
+            filtered ? 'No matching items.' : 'No inventory for this date yet.'
+          }
+        >
+          <p slot="empty">
+            {editable
+              ? canAdd
+                ? 'Choose Add item to set a price and quantity.'
+                : 'Create a produce listing first.'
+              : 'This market date is read-only.'}
+          </p>
+          {rows.slice(offset, offset + limit).map((item) => {
+            const product = products.get(item.produceId);
+            const state = availability(item, product);
+            return (
+              <details
+                class="directory-row stock-row"
+                id={`stock-${item.produceId}`}
+                name="stock"
+                open={selected === item.produceId}
+              >
+                <summary
+                  class="directory-grid"
+                  aria-label={`${editable ? 'Edit' : 'View'} ${item.name} from ${product?.farm}`}
+                  aria-description={`${money(item.priceCents)} per ${item.unit}, ${item.reservedQuantity} reserved, ${item.availableQuantity} available, ${inventoryViews[state]}`}
+                >
+                  <span class="identity">
+                    <strong>{item.name}</strong>
+                    <span class="secondary">{product?.farm}</span>
+                  </span>
+                  <span class="row-note">
+                    {money(item.priceCents)} / {item.unit}
+                  </span>
+                  <span class="row-note reserved">
+                    {item.reservedQuantity}
+                    <span> of {item.quantity}</span>
+                  </span>
+                  <span class="summary-number">{item.availableQuantity}</span>
+                  <span
+                    class="state"
+                    data-state={
+                      state === 'available'
+                        ? 'good'
+                        : state === 'sold'
+                          ? 'attention'
+                          : ''
+                    }
+                  >
+                    {inventoryViews[state]}
+                  </span>
+                  <AdminEditLabel label={editable ? 'Edit' : 'View'} />
+                </summary>
+                <div class="editor">
+                  <AdminStockForm
+                    {item}
+                    {runId}
+                    {editable}
+                    {canRepeat}
+                    {action}
+                    draft={
+                      form?.produceId === item.produceId &&
+                      form.expectedVersion === item.version
+                        ? form.draft
+                        : undefined
+                    }
+                  />
+                  <div class="record-tools">
+                    <h2>Listing</h2>
+                    {product && !product.farmActive && (
+                      <p>
+                        This farm is inactive. Shoppers cannot see its produce.
+                      </p>
+                    )}
+                    <a
+                      class="plain"
+                      href={`/admin/produce?item=${item.produceId}#admin-heading`}
+                    >
+                      View produce
+                    </a>
+                    {product && (
+                      <a
+                        class="plain"
+                        href={`/admin/farms?farmId=${product.farmId}#admin-heading`}
+                      >
+                        View farm
+                      </a>
+                    )}
+                    <a
+                      class="plain"
+                      href={`/admin/orders?run=${runId}#admin-heading`}
+                    >
+                      Orders for this date
+                    </a>
+                  </div>
+                </div>
+              </details>
+            );
+          })}
+        </AdminDirectoryList>
+      </>
+    )}
+  </div>
 </AdminLayout>
+<style>
+  .inventory-directory {
+    --columns: minmax(0, 2fr) 1.2fr 1fr 1fr 1.1fr 100px;
+  }
+  .date-picker {
+    align-items: end;
+    max-width: 650px;
+  }
+  .date-facts {
+    display: grid;
+    font-size: 15px;
+  }
+  .inventory-directory .filter-line {
+    gap: 12px 32px;
+    margin-bottom: 20px;
+  }
+  .reserved span {
+    color: var(--muted);
+  }
+  @media (max-width: 850px) {
+    .reserved::after {
+      content: ' reserved';
+    }
+    .summary-number::after {
+      content: ' left';
+    }
+  }
+</style>

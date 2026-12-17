@@ -1,4 +1,4 @@
-.business-admin-page:has(.user-directory) {
+.business-admin-page:has(.admin-directory) {
   --rule: rgb(75 44 30 / 23%);
   --control: rgb(75 44 30 / 51%);
   --muted: #6a5140;
@@ -17,8 +17,8 @@
     font-size: 36px;
     font-weight: 400;
   }
-  .user-directory,
-  .invite-trigger,
+  .admin-directory,
+  .directory-trigger,
   .shop-notice {
     --letter-spacing: normal;
     font: 500 16px/1.45 var(--font-avenir);
@@ -29,7 +29,7 @@
   .shop-notice {
     max-width: none;
   }
-  :is(button, input, select, summary, a):focus-visible {
+  :is(button, input, select, textarea, summary, a):focus-visible {
     outline: 3px solid var(--leaf);
     outline-offset: 3px;
   }
@@ -63,6 +63,9 @@
   .primary:active {
     background: var(--leaf);
   }
+  [hidden] {
+    display: none;
+  }
   button:disabled {
     opacity: 0.6;
     cursor: default;
@@ -86,7 +89,7 @@
   }
 }
 
-.user-directory {
+.admin-directory {
   margin-top: 8px;
   p,
   .secondary,
@@ -104,6 +107,10 @@
     background: var(--wash);
     border-radius: 6px;
     font-weight: 600;
+    .plain {
+      min-height: 0;
+      margin-left: 8px;
+    }
   }
   [role='status'] {
     color: var(--leaf);
@@ -111,6 +118,7 @@
   form,
   label,
   input,
+  textarea,
   select {
     min-width: 0;
   }
@@ -121,6 +129,7 @@
     font-weight: 600;
   }
   input,
+  textarea,
   select {
     border: 1px solid var(--control);
     border-radius: 6px;
@@ -223,11 +232,11 @@
       justify-self: end;
     }
   }
-  .user-row,
+  .directory-row,
   .invite-row {
     border-bottom: 1px solid var(--rule);
   }
-  .user-row[open],
+  .directory-row[open],
   summary:hover {
     background: rgb(255 250 238 / 38%);
   }
@@ -291,19 +300,19 @@
     color: var(--leaf);
     font-weight: 600;
   }
-  .user-row:not([open]) .edit span:nth-child(2),
-  .user-row[open] .edit span:first-child {
+  .directory-row:not([open]) .edit span:nth-child(2),
+  .directory-row[open] .edit span:first-child {
     display: none;
   }
-  .user-row[open] svg {
+  .directory-row[open] .edit svg {
     transform: rotate(180deg);
   }
   .editor,
-  #invite-user {
+  .directory-create {
     padding: 20px;
     background: var(--wash);
   }
-  #invite-user {
+  .directory-create {
     margin-block: 10px 18px;
   }
   .editor {
@@ -354,7 +363,7 @@
 }
 
 @media (max-width: 900px) {
-  .user-directory {
+  .admin-directory {
     .toolbar [role='search'] {
       max-width: none;
     }
@@ -365,7 +374,7 @@
   }
 }
 @media (max-width: 740px) {
-  .business-admin-page:has(.user-directory) {
+  .business-admin-page:has(.admin-directory) {
     padding-top: 18px;
     .business-admin-tabs {
       gap: 0 18px;
@@ -376,7 +385,7 @@
       font-size: 32px;
     }
   }
-  .user-directory {
+  .admin-directory {
     margin-top: 0;
     .toolbar nav {
       gap: 0 16px;
@@ -422,7 +431,7 @@
       gap: 18px;
     }
     .editor,
-    #invite-user {
+    .directory-create {
       padding: 16px 12px;
     }
     .contact-form > .actions {

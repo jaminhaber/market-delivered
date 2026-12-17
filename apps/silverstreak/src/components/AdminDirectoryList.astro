@@ -1,0 +1,51 @@
+---
+import AdminDirectoryPagination from './AdminDirectoryPagination.astro';
+import { directoryCount, type directoryUrl } from '../server/admin-directory';
+
+interface Props {
+  label: string;
+  columns: string[];
+  total: number;
+  page: number;
+  limit: number;
+  url: ReturnType<typeof directoryUrl>;
+  clear?: string;
+  empty: string;
+}
+const { label, columns, total, page, limit, url, clear, empty } = Astro.props;
+---
+
+<section aria-label={label}>
+  <div class="directory-grid column-labels">
+    <span class="result-count">
+      {columns[0]}{' '}
+      <span>({directoryCount(total, limit, (page - 1) * limit)})</span>
+    </span>
+    {columns.slice(1).map((name) => (
+      <span>{name}</span>
+    ))}
+    {clear && (
+      <a class="plain" href={clear}>
+        Clear filters
+      </a>
+    )}
+  </div>
+  <slot />
+  {!total && (
+    <div class="empty">
+      <strong>{empty}</strong>
+      {clear ? (
+        <p>Try another view or clear the filters.</p>
+      ) : (
+        <slot name="empty" />
+      )}
+    </div>
+  )}
+  <AdminDirectoryPagination
+    label={label + ' pages'}
+    {total}
+    {page}
+    {limit}
+    {url}
+  />
+</section>

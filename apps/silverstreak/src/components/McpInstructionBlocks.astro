@@ -1,5 +1,4 @@
 ---
-import Button from './Button.astro';
 import type { InstructionBlock } from '@market/mcp-instructions';
 interface Props {
   blocks: readonly InstructionBlock[];
@@ -20,21 +19,33 @@ const { blocks } = Astro.props;
     </ol>
   ) : (
     <div class="mcp-command">
-      {block.kind === 'address' && (
+      {block.kind === 'address' ? (
         <label>
           {block.label}
           <input readonly value={block.value} />
         </label>
+      ) : (
+        <pre><code>{block.value}</code></pre>
       )}
-      <Button
-        type="button"
-        data-copy-url={block.kind === 'address' ? block.value : undefined}
-        data-copy-command={block.kind === 'command' ? true : undefined}
-      >
+      <button type="button" class="primary" data-copy={block.value}>
         {block.copyLabel}
-      </Button>
-      {block.kind === 'command' && <pre><code>{block.value}</code></pre>}
-      <span aria-live="polite"></span>
+      </button>
+      <span role="status"></span>
     </div>
   ),
 )}
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    '.mcp-command button[data-copy]',
+  )) {
+    button.addEventListener('click', async () => {
+      const status = button.parentElement!.querySelector('span')!;
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy!);
+        status.textContent = 'Copied.';
+      } catch {
+        status.textContent = 'Select the text above and copy it.';
+      }
+    });
+  }
+</script>

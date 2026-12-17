@@ -1,0 +1,79 @@
+---
+import type { Market } from '../server/admin-markets';
+import type { Draft } from '../server/admin-workspace';
+interface Props {
+  action: string;
+  market?: Market;
+  locked?: boolean;
+  draft?: Draft;
+}
+const { market, action, draft, locked } = Astro.props;
+---
+
+<form
+  class="compact-form"
+  method="post"
+  {action}
+  aria-label={market ? `Edit ${market.name}` : 'Add market'}
+  data-close-on-reset={market ? '' : undefined}
+>
+  <input type="hidden" name="intent" value="market" />
+  {market && (
+    <>
+      <input type="hidden" name="marketId" value={market.id} />
+      <input type="hidden" name="expectedVersion" value={market.version} />
+    </>
+  )}
+  <h2>{market ? 'Market details' : 'New market'}</h2>
+  <div class="form-grid">
+    <label>
+      Market name
+      <input
+        name="name"
+        required
+        minlength="2"
+        maxlength="150"
+        value={draft?.('name') ?? market?.name ?? ''}
+      />
+    </label>
+    <label>
+      Time zone
+      <input
+        name="timezone"
+        required
+        maxlength="100"
+        readonly={locked}
+        value={
+          locked
+            ? market?.timezone
+            : (draft?.('timezone') ?? market?.timezone ?? 'America/Los_Angeles')
+        }
+      />
+    </label>
+  </div>
+  <label>
+    Market address
+    <input
+      name="address"
+      required
+      minlength="5"
+      maxlength="500"
+      value={draft?.('address') ?? market?.address ?? ''}
+    />
+  </label>
+  {locked && (
+    <p class="hint">The time zone is fixed once this market has dates.</p>
+  )}
+  <div class="actions">
+    <button class="primary">{market ? 'Save market' : 'Add market'}</button>
+    {market && !draft ? (
+      <button type="reset" class="plain">
+        Cancel
+      </button>
+    ) : (
+      <a class="plain" href={action} data-cancel={draft ? undefined : ''}>
+        Cancel
+      </a>
+    )}
+  </div>
+</form>

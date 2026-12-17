@@ -1,0 +1,28 @@
+---
+import { directoryCount, type directoryUrl } from '../server/admin-directory';
+interface Props {
+  label: string;
+  total: number;
+  page: number;
+  limit: number;
+  url: ReturnType<typeof directoryUrl>;
+}
+const { label, total, page, limit, url } = Astro.props;
+const offset = (page - 1) * limit;
+---
+
+{total > limit && (
+  <nav class="pagination" aria-label={label}>
+    {page > 1 && (
+      <a class="plain" href={url({ page: String(page - 1) })}>
+        Previous
+      </a>
+    )}
+    <span>{directoryCount(total, limit, offset)}</span>
+    {offset + limit < total && (
+      <a class="plain" href={url({ page: String(page + 1) })}>
+        Next
+      </a>
+    )}
+  </nav>
+)}

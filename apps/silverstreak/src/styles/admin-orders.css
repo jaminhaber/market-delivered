@@ -1,0 +1,48 @@
+.order-directory {
+  --columns: minmax(0, 1.6fr) minmax(0, 1.6fr) minmax(0, 1.2fr) 1.25fr 0.9fr
+    92px;
+  .date-filter {
+    width: min(100%, 460px);
+  }
+  .order-market {
+    display: grid;
+  }
+  .order-items {
+    padding: 0;
+    margin: 0;
+    list-style: none;
+    border-top: 1px solid var(--rule);
+  }
+  .order-items li,
+  .order-total {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .order-items li {
+    padding-block: 10px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .delivery-note {
+    white-space: pre-line;
+  }
+  .order-history summary {
+    color: var(--leaf);
+    font-weight: 600;
+    line-height: 44px;
+  }
+  .order-history p {
+    margin-top: 6px;
+  }
+  @media (max-width: 850px) {
+    .order-market {
+      display: block;
+    }
+    .order-market span + span::before {
+      content: ' · ';
+    }
+    .assignment::before {
+      content: 'Driver · ';
+    }
+  }
+}

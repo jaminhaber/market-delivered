@@ -1,4 +1,8 @@
 ---
+import AdminDirectoryPagination from '../../components/AdminDirectoryPagination.astro';
+import { directoryCount } from '../../server/admin-directory';
+import AdminDirectoryAdd from '../../components/AdminDirectoryAdd.astro';
+import AdminDirectorySearch from '../../components/AdminDirectorySearch.astro';
 import AdminUserRow from '../../components/AdminUserRow.astro';
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import { adminRequest } from '../../server/admin';
@@ -14,7 +18,6 @@ import {
   type Invitation,
 } from '../../server/admin-users';
 import { messageFor } from '../../server/market';
-import '../../styles/admin-users.css';
 
 const admin = await adminRequest(Astro);
 if (admin.response) return admin.response;
@@ -88,10 +91,7 @@ const inviteForm = action?.intent === 'invite' ? action.field : undefined;
 const inviting = !!inviteForm || params.has('invite');
 const editing = action?.userId || (notice && params.get('member'));
 const total = (users[0] ?? invites[0])?.total || 0;
-const count =
-  total > limit
-    ? `${offset + 1}–${Math.min(offset + limit, total)} of ${total}`
-    : String(total);
+const count = directoryCount(total, limit, offset);
 const date = new Intl.DateTimeFormat('en-US', {
   dateStyle: 'medium',
   timeZone: 'America/Los_Angeles',
@@ -99,30 +99,15 @@ const date = new Intl.DateTimeFormat('en-US', {
 ---
 
 <AdminLayout title="Users" authorized={authorized} error={error}>
-  <a
+  <AdminDirectoryAdd
     slot="actions"
-    class="primary invite-trigger"
     href={url({ invite: '1' })}
-    aria-controls="invite-user"
-    aria-expanded={inviting}
+    target="invite-user"
+    expanded={inviting}
   >
-    <svg
-      aria-hidden="true"
-      width="18"
-      height="18"
-      viewBox="0 0 18 18"
-      fill="none"
-    >
-      <path
-        d="M9 3v12M3 9h12"
-        stroke="currentColor"
-        stroke-width="1.8"
-        stroke-linecap="round"
-      />
-    </svg>
     Invite someone
-  </a>
-  <div class="user-directory">
+  </AdminDirectoryAdd>
+  <div class="admin-directory user-directory">
     {notice && !error && (
       <p class="feedback" role="status">
         {notices[notice]}
@@ -136,6 +121,7 @@ const date = new Intl.DateTimeFormat('en-US', {
     )}
     <form
       id="invite-user"
+      class="directory-create"
       method="post"
       action={url()}
       aria-label="Email an invitation"
@@ -215,32 +201,14 @@ const date = new Intl.DateTimeFormat('en-US', {
             ))}
           </select>
         )}
-        <div class="search-field">
-          <input
-            type="search"
-            name="q"
-            maxlength="254"
-            value={search}
-            aria-label={invitations ? 'Search invitations' : 'Search users'}
-            placeholder={
-              invitations ? 'Search by email' : 'Name, email, phone, vehicle'
-            }
-          />
-          <button aria-label="Search" type="submit">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
-              aria-hidden="true"
-            >
-              <circle cx="8.5" cy="8.5" r="5.75" />
-              <path d="m13 13 4.5 4.5" stroke-linecap="round" />
-            </svg>
-          </button>
-        </div>
+        <AdminDirectorySearch
+          value={search}
+          label={invitations ? 'Search invitations' : 'Search users'}
+          placeholder={
+            invitations ? 'Search by email' : 'Name, email, phone, vehicle'
+          }
+          maxlength={254}
+        />
       </form>
     </div>
 
@@ -329,21 +297,13 @@ const date = new Intl.DateTimeFormat('en-US', {
             )}
           </div>
         )}
-        {total > limit && (
-          <nav class="pagination" aria-label="Directory pages">
-            {offset > 0 && (
-              <a class="plain" href={url({ page: String(page - 1) })}>
-                Previous
-              </a>
-            )}
-            <span>{count}</span>
-            {offset + limit < total && (
-              <a class="plain" href={url({ page: String(page + 1) })}>
-                Next
-              </a>
-            )}
-          </nav>
-        )}
+        <AdminDirectoryPagination
+          label="Directory pages"
+          {total}
+          {page}
+          {limit}
+          {url}
+        />
       </section>
     )}
   </div>
@@ -351,28 +311,6 @@ const date = new Intl.DateTimeFormat('en-US', {
 
 <script>
   const directory = document.querySelector<HTMLElement>('.user-directory');
-  const invite = document.querySelector<HTMLFormElement>('#invite-user');
-  const trigger = document.querySelector<HTMLAnchorElement>('.invite-trigger');
-  if (invite && trigger) {
-    const toggleInvitation = (event: Event) => {
-      event.preventDefault();
-      invite.hidden = !invite.hidden;
-      trigger.setAttribute('aria-expanded', String(!invite.hidden));
-      if (invite.hidden) {
-        invite.reset();
-        trigger.focus();
-      } else invite.querySelector('input')?.focus();
-    };
-    trigger.addEventListener('click', toggleInvitation);
-    invite
-      .querySelector('[data-cancel]')
-      ?.addEventListener('click', toggleInvitation);
-  }
-  directory
-    ?.querySelector('select[name=status]')
-    ?.addEventListener('change', (event) => {
-      (event.currentTarget as HTMLSelectElement).form?.requestSubmit();
-    });
   directory
     ?.querySelectorAll<HTMLDetailsElement>('.user-row')
     .forEach((row) => {
@@ -408,16 +346,4 @@ const date = new Intl.DateTimeFormat('en-US', {
         if (!row.open) form.reset();
       });
     });
-  directory?.addEventListener('submit', (event) => {
-    if (event.defaultPrevented || !(event.target instanceof HTMLFormElement))
-      return;
-    const form = event.target;
-    if (form.getAttribute('aria-busy') === 'true') event.preventDefault();
-    else form.setAttribute('aria-busy', 'true');
-  });
-  window.addEventListener('pageshow', () => {
-    directory
-      ?.querySelectorAll('form[aria-busy]')
-      .forEach((form) => form.removeAttribute('aria-busy'));
-  });
 </script>

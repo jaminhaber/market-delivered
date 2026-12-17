@@ -1,6 +1,6 @@
 import type { resolveNetwork } from './networks.js';
 import { initTRPC, TRPCError, type inferRouterOutputs } from '@trpc/server';
-import { and, asc, eq, ilike, or, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import * as s from '@market/db';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
@@ -48,8 +48,21 @@ import {
   listInvitations,
 } from './user-directory.js';
 import { checkRateLimit } from './rate-limit.js';
+import { farmListInput, listFarms } from './farm-directory.js';
+import {
+  marketVersion,
+  scheduleVersion,
+  stockVersion,
+} from './admin-records.js';
 import { generateMarketRuns } from './jobs.js';
-import { availableMarketRuns, marketInventory } from './catalog.js';
+import {
+  availableMarketRuns,
+  marketInventory,
+  produceFilters,
+  listProduce,
+  adminProduceFilters,
+  listAdminProduce,
+} from './catalog.js';
 import type { EmailConfig } from './email.js';
 import {
   invitationEmailInput,
@@ -57,8 +70,6 @@ import {
 } from './invitation-email.js';
 import {
   assetOperations,
-  assetImageSelect,
-  produceAssetJoin,
   registerAssetInput,
   listAssetsInput,
   updateAssetInput,
@@ -120,6 +131,7 @@ const addressProcedure = authenticated.use(async ({ ctx, next, path }) => {
   return next();
 });
 const id = z.object({ id: z.uuid() });
+const expectedVersion = z.string().length(64);
 const orderListInput = z.object({
   runId: z.uuid().optional(),
   statuses: z.array(z.enum(s.orderStatus.enumValues)).max(9).optional(),
@@ -340,60 +352,8 @@ export const appRouter = t.router({
   produce: t.router({
     categories: authenticated.query(() => s.produceCategory.enumValues),
     list: authenticated
-      .input(
-        z
-          .object({
-            search: z.string().trim().max(100).default(''),
-            category: z.enum(s.produceCategory.enumValues).optional(),
-            farmId: z.uuid().optional(),
-          })
-          .default({ search: '' }),
-      )
-      .query(async ({ ctx, input }) => {
-        const search = `%${input.search.replace(/[\\%_]/g, '\\$&')}%`;
-        return ctx.db
-          .select({
-            id: s.produce.id,
-            name: s.produce.name,
-            description: s.produce.description,
-            category: s.produce.category,
-            unit: s.produce.unit,
-            priceCents: s.produce.priceCents,
-            availableQuantity: s.produce.availableQuantity,
-            image: assetImageSelect(ctx.images),
-            farm: {
-              id: s.farms.id,
-              name: s.farms.name,
-              location: s.farms.location,
-            },
-          })
-          .from(s.produce)
-          .leftJoin(s.assets, produceAssetJoin(ctx.db))
-          .innerJoin(
-            s.farms,
-            s.networkWhere(ctx.db, s.farms, eq(s.produce.farmId, s.farms.id)),
-          )
-          .where(
-            s.networkWhere(
-              ctx.db,
-              s.produce,
-              and(
-                input.farmId ? eq(s.produce.farmId, input.farmId) : undefined,
-                input.category
-                  ? eq(s.produce.category, input.category)
-                  : undefined,
-                input.search
-                  ? or(
-                      ilike(s.produce.name, search),
-                      ilike(s.farms.name, search),
-                    )
-                  : undefined,
-              ),
-            ),
-          )
-          .orderBy(asc(s.produce.name))
-          .limit(100);
-      }),
+      .input(produceFilters.prefault({}))
+      .query(({ ctx, input }) => listProduce(ctx.db, input, ctx.images)),
   }),
   markets: t.router({
     list: authenticated.query(({ ctx }) =>
@@ -645,24 +605,91 @@ export const appRouter = t.router({
     addDriver: admin
       .input(z.object({ userId: z.string().min(1) }))
       .mutation(({ ctx, input }) => ctx.ops.addDriver(input.userId)),
+    farms: admin
+      .input(farmListInput.prefault({}))
+      .query(({ ctx, input }) => listFarms(ctx.db, input)),
     createFarm: admin
       .input(farmInput)
       .mutation(({ ctx, input }) => ctx.ops.createFarm(input)),
     updateFarm: admin
-      .input(farmInput.extend({ id: z.uuid() }))
-      .mutation(({ ctx, input: { id, ...input } }) =>
-        ctx.ops.updateFarm(id, input),
+      .input(
+        farmInput.extend({
+          id: z.uuid(),
+          expectedVersion: z.string().length(64).optional(),
+        }),
+      )
+      .mutation(({ ctx, input: { id, expectedVersion, ...input } }) =>
+        ctx.ops.updateFarm(id, input, expectedVersion),
       ),
+    produce: admin
+      .input(adminProduceFilters.prefault({}))
+      .query(({ ctx, input }) => listAdminProduce(ctx.db, input, ctx.images)),
     updateProduce: admin
-      .input(produceInput.extend({ id: z.uuid() }))
-      .mutation(({ ctx, input: { id, ...input } }) =>
-        ctx.ops.updateProduce(id, input),
+      .input(
+        produceInput.extend({
+          id: z.uuid(),
+          expectedUpdatedAt: z.iso.datetime({ offset: true }).optional(),
+        }),
+      )
+      .mutation(({ ctx, input: { id, expectedUpdatedAt, ...input } }) =>
+        ctx.ops.updateProduce(id, input, expectedUpdatedAt),
       ),
     orders: admin
-      .input(orderListInput.prefault({}))
+      .input(
+        orderListInput
+          .extend({ search: z.string().trim().max(150).optional() })
+          .prefault({}),
+      )
       .query(({ ctx, input }) => listOrders(ctx.db, input)),
-    inventory: admin.input(id).query(({ ctx, input }) =>
+    // Compact options for date and produce pickers, independent of catalog pagination.
+    marketDates: admin.query(({ ctx }) =>
       ctx.db
+        .select({
+          id: s.marketRuns.id,
+          marketId: s.markets.id,
+          name: s.markets.name,
+          timezone: s.markets.timezone,
+          status: s.marketRuns.status,
+          startsAt: s.marketRuns.startsAt,
+          cutoffAt: s.marketRuns.cutoffAt,
+          scheduleId: s.marketRuns.scheduleId,
+        })
+        .from(s.marketRuns)
+        .innerJoin(
+          s.markets,
+          s.networkWhere(
+            ctx.db,
+            s.markets,
+            eq(s.marketRuns.marketId, s.markets.id),
+          ),
+        )
+        .where(s.networkWhere(ctx.db, s.marketRuns))
+        .orderBy(
+          asc(s.marketRuns.startsAt),
+          asc(s.markets.name),
+          asc(s.marketRuns.id),
+        ),
+    ),
+    inventoryCatalog: admin.query(({ ctx }) =>
+      ctx.db
+        .select({
+          id: s.produce.id,
+          name: s.produce.name,
+          unit: s.produce.unit,
+          farm: s.farms.name,
+          farmId: s.farms.id,
+          farmActive: s.farms.active,
+        })
+        .from(s.produce)
+        .innerJoin(
+          s.farms,
+          s.networkWhere(ctx.db, s.farms, eq(s.farms.id, s.produce.farmId)),
+        )
+        .where(s.networkWhere(ctx.db, s.produce))
+        .orderBy(asc(s.produce.name), asc(s.farms.name), asc(s.produce.id)),
+    ),
+    inventory: admin.input(id).query(async ({ ctx, input }) => {
+      const rows = await ctx.db
         .select({
           id: s.inventory.id,
           produceId: s.inventory.produceId,
@@ -686,11 +713,23 @@ export const appRouter = t.router({
         .where(
           s.networkWhere(ctx.db, s.inventory, eq(s.inventory.runId, input.id)),
         )
-        .orderBy(asc(s.produce.name)),
-    ),
+        .orderBy(asc(s.produce.name), asc(s.inventory.id));
+      return rows.map((row) => ({ ...row, version: stockVersion(row) }));
+    }),
     jobs: admin
-      .input(z.object({ includeEmpty: z.boolean().default(false) }).optional())
-      .query(({ ctx, input }) => recentJobRuns(ctx.db, input?.includeEmpty)),
+      .input(
+        z
+          .object({
+            includeEmpty: z.boolean().default(false),
+            name: z.enum([s.MARKET_RUNS_JOB, s.CLOSE_MARKETS_JOB]).optional(),
+            failed: z.boolean().optional(),
+            offset: z.number().int().min(0).max(1000000).optional(),
+          })
+          .optional(),
+      )
+      .query(({ ctx, input }) =>
+        recentJobRuns(ctx.db, input?.includeEmpty, input),
+      ),
     runSchedulingJob: admin.mutation(({ ctx }) =>
       generateMarketRuns(ctx.db, 'admin'),
     ),
@@ -711,6 +750,7 @@ export const appRouter = t.router({
       // A preview only. Recheck under the run lock when saving.
       const dates = await ctx.db
         .select({
+          id: s.marketRuns.id,
           scheduleId: s.marketRuns.scheduleId,
           startsAt: s.marketRuns.startsAt,
           hasOrders: sql<boolean>`count(${s.orders.id}) > 0`,
@@ -734,12 +774,19 @@ export const appRouter = t.router({
         .orderBy(asc(s.marketRuns.startsAt));
       return schedules.map((row) => ({
         ...row,
+        version: scheduleVersion(row.schedule),
         dates: dates.filter((date) => date.scheduleId === row.schedule.id),
       }));
     }),
     saveSchedule: admin
-      .input(scheduleInput)
-      .mutation(({ ctx, input }) => ctx.ops.saveSchedule(input)),
+      .input(
+        scheduleInput.safeExtend({
+          expectedVersion: expectedVersion.nullable().optional(),
+        }),
+      )
+      .mutation(({ ctx, input: { expectedVersion, ...input } }) =>
+        ctx.ops.saveSchedule(input, expectedVersion),
+      ),
     saveScheduleInventory: admin
       .input(scheduleInventoryInput)
       .mutation(({ ctx, input }) => ctx.ops.saveScheduleInventory(input)),
@@ -770,6 +817,22 @@ export const appRouter = t.router({
     revokeInvite: admin
       .input(id)
       .mutation(({ ctx, input }) => ctx.ops.revokeInvitation(input.id)),
+    markets: admin.query(async ({ ctx }) => {
+      const rows = await ctx.db
+        .select()
+        .from(s.markets)
+        .where(s.networkWhere(ctx.db, s.markets))
+        .orderBy(asc(s.markets.name), asc(s.markets.id));
+      return rows.map((market) => ({
+        ...market,
+        version: marketVersion(market),
+      }));
+    }),
+    updateMarket: admin
+      .input(marketInput.extend({ id: z.uuid(), expectedVersion }))
+      .mutation(({ ctx, input: { id, expectedVersion, ...input } }) =>
+        ctx.ops.updateMarket(id, input, expectedVersion),
+      ),
     createMarket: admin
       .input(marketInput)
       .mutation(({ ctx, input }) => ctx.ops.createMarket(input)),
@@ -777,8 +840,14 @@ export const appRouter = t.router({
       .input(runInput)
       .mutation(({ ctx, input }) => ctx.ops.scheduleRun(input)),
     saveInventory: admin
-      .input(inventoryInput)
-      .mutation(({ ctx, input }) => ctx.ops.saveInventory(input)),
+      .input(
+        inventoryInput.extend({
+          expectedVersion: expectedVersion.nullable().optional(),
+        }),
+      )
+      .mutation(({ ctx, input: { expectedVersion, ...input } }) =>
+        ctx.ops.saveInventory(input, expectedVersion),
+      ),
     createProduce: admin
       .input(produceInput)
       .mutation(({ ctx, input }) => ctx.ops.createProduce(input)),
@@ -834,7 +903,12 @@ export const appRouter = t.router({
       ),
     assignDriver: admin
       .input(
-        z.object({ orderId: z.uuid(), driverId: z.string().min(1).nullable() }),
+        z.object({
+          orderId: z.uuid(),
+          driverId: z.string().min(1).nullable(),
+          expectedDriverId: z.string().min(1).nullable().optional(),
+          expectedStatus: z.enum(s.orderStatus.enumValues).optional(),
+        }),
       )
       .mutation(({ ctx, input }) => ctx.ops.assignDriver(input)),
   }),

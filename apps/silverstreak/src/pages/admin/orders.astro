@@ -1,133 +1,197 @@
 ---
-import Button from '../../components/Button.astro';
+import AdminDirectoryList from '../../components/AdminDirectoryList.astro';
+import AdminDirectorySearch from '../../components/AdminDirectorySearch.astro';
+import AdminDirectoryViews from '../../components/AdminDirectoryViews.astro';
+import AdminOrderRow from '../../components/AdminOrderRow.astro';
 import AdminLayout from '../../layouts/AdminLayout.astro';
-import { adminRequest, adminForm, type AdminApi } from '../../server/admin';
+import { adminRequest, adminForm } from '../../server/admin';
+import { directoryId } from '../../server/admin-directory';
+import {
+  orderStatuses,
+  orderViews,
+  statuses,
+  type Driver,
+  type Order,
+} from '../../server/admin-orders';
+import {
+  adminFilters,
+  dateOption,
+  dateOptions,
+  type MarketDate,
+} from '../../server/admin-workspace';
 import { messageFor } from '../../server/market';
-import OrderCard from '../../components/OrderCard.astro';
-import { nonCancelledOrderStatuses } from '../../server/order-statuses';
+import '../../styles/admin-orders.css';
 
 const admin = await adminRequest(Astro);
 if (admin.response) return admin.response;
 const { authorized } = admin;
+const params = Astro.url.searchParams;
+const runId = directoryId(params.get('run'));
+const includeCancelled = params.get('includeCancelled') === '1';
+const path = '/admin/orders';
+const { view, search, offset, page, limit, url, filtered } = adminFilters(
+  path,
+  params,
+  orderViews,
+  { run: runId || '', includeCancelled: includeCancelled ? '1' : '' },
+);
 let error = admin.error;
-let orders: Awaited<ReturnType<AdminApi['admin']['orders']['query']>> = [];
-let drivers: Awaited<ReturnType<AdminApi['admin']['drivers']['query']>> = [];
-let markets: Awaited<ReturnType<AdminApi['markets']['list']['query']>> = [];
-const includeCancelled = Astro.url.searchParams.get('includeCancelled') === '1';
-const rawOffset = Number(Astro.url.searchParams.get('offset') || 0);
-const offset =
-  Number.isInteger(rawOffset) && rawOffset >= 0 && rawOffset <= 1_000_000
-    ? rawOffset
-    : 0;
-
-try {
-  if (admin.api) {
-    const api = admin.api;
-    if (Astro.request.method === 'POST') {
-      const { field } = await adminForm(Astro.request, ['assign']);
-      await api.admin.assignDriver.mutate({
-        orderId: field('orderId'),
-        driverId: field('driverId') || null,
+let orders: Order[] = [];
+let drivers: Driver[] = [];
+let dates: MarketDate[] = [];
+let loaded = false;
+let selected = directoryId(params.get('assigned'));
+if (admin.api) {
+  const api = admin.api.admin;
+  if (Astro.request.method === 'POST') {
+    try {
+      const { field, form } = await adminForm(Astro.request, ['assign']);
+      selected = directoryId(field('orderId'));
+      const expectedStatus = field('expectedStatus');
+      if (
+        !selected ||
+        !form.has('driverId') ||
+        !Object.hasOwn(orderStatuses, expectedStatus)
+      )
+        throw new Error('Choose an available driver.');
+      const driverId = field('driverId') || null;
+      const expectedDriverId = field('expectedDriverId') || null;
+      if (driverId === expectedDriverId)
+        throw new Error('Choose a different driver or cancel this edit.');
+      await api.assignDriver.mutate({
+        orderId: selected,
+        driverId,
+        expectedDriverId,
+        expectedStatus: expectedStatus as Order['status'],
       });
-      const next = new URL(Astro.url);
-      next.searchParams.set('saved', '1');
-      return Astro.redirect(next.pathname + next.search, 303);
+      return Astro.redirect(url({ assigned: selected }), 303);
+    } catch (problem) {
+      error = messageFor(problem);
     }
-    [orders, drivers, markets] = await Promise.all([
-      api.admin.orders.query({
-        limit: 50,
-        offset,
-        statuses: includeCancelled ? [] : nonCancelledOrderStatuses,
-      }),
-      api.admin.drivers.query(),
-      api.markets.list.query(),
-    ]);
   }
-} catch (problem) {
-  error = messageFor(problem);
+  try {
+    [orders, drivers, dates] = await Promise.all([
+      api.orders.query({
+        search: search.replace(/^#(?=[a-f0-9]{4})/i, ''),
+        runId,
+        limit,
+        offset,
+        statuses: statuses(view, includeCancelled),
+      }),
+      api.drivers.query(),
+      api.marketDates.query(),
+    ]);
+    loaded = true;
+    if (!orders.length && offset && !error)
+      return Astro.redirect(url({ page: '', assigned: selected || '' }), 303);
+  } catch (problem) {
+    error ||= messageFor(problem);
+  }
 }
+const byId = new Map(dates.map((date) => [date.id, date]));
+const total = orders[0]?.total || 0;
+const clear = filtered || runId || includeCancelled ? path : undefined;
 ---
 
-<AdminLayout title="Orders" authorized={authorized} error={error}>
-  <p>
-    Orders across Silverstreak. Showing {offset + (orders.length ? 1 : 0)}–
-    {offset + orders.length}.
-  </p>
-  {!orders.length && <p>No orders to show.</p>}
-  {orders.map((order) => (
-    <OrderCard
-      order={order}
-      showCustomer
-      timezone={
-        markets.find((market) => market.id === order.run.marketId)?.timezone ||
-        'America/Los_Angeles'
-      }
-    >
-      {!['cancelled', 'delivered', 'unavailable'].includes(order.status) && (
-        <form
-          method="post"
-          class="shop-form admin-edit-form"
-          aria-label={`Assign driver for ${order.id.slice(0, 8)}`}
+<AdminLayout title="Orders" {authorized} {error}>
+  <div class="admin-directory work-list order-directory">
+    {selected && !error && (
+      <p class="feedback" role="status">
+        Assignment saved for order {selected.slice(0, 8)}.
+        <a
+          class="plain"
+          href={
+            orders.some((order) => order.id === selected)
+              ? `#order-${selected}`
+              : `/admin/orders?q=${selected}#admin-heading`
+          }
         >
-          <input type="hidden" name="intent" value="assign" />
-          <input type="hidden" name="orderId" value={order.id} />
-          <label>
-            Driver
-            <select aria-label="Driver" name="driverId">
-              <option value="">Unassigned</option>
-              {drivers
-                .filter(
-                  (driver) =>
-                    driver.ready || driver.profile.userId === order.driverId,
-                )
-                .map((driver) => (
-                  <option
-                    value={driver.profile.userId}
-                    disabled={!driver.ready}
-                    selected={driver.profile.userId === order.driverId}
-                  >
-                    {driver.name} ·{' '}
-                    {driver.ready
-                      ? driver.profile.status
-                      : 'Needs review or profile setup'}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <Button>Save assignment</Button>
-        </form>
-      )}
-    </OrderCard>
-  ))}
-  <div class="shop-links">
-    {offset > 0 && (
-      <a
-        href={`/admin/orders?offset=${Math.max(0, offset - 50)}${includeCancelled ? '&includeCancelled=1' : ''}`}
-      >
-        Previous orders
-      </a>
+          View order
+        </a>
+      </p>
     )}
-    {orders.length === 50 && (
-      <a
-        href={`/admin/orders?offset=${offset + 50}${includeCancelled ? '&includeCancelled=1' : ''}`}
+    <div class="toolbar">
+      <AdminDirectoryViews
+        label="Order views"
+        views={orderViews}
+        {view}
+        {url}
+      />
+      <form
+        id="order-filters"
+        method="get"
+        action="/admin/orders#admin-heading"
+        role="search"
+        aria-label="Filter orders"
       >
-        More orders
-      </a>
+        {view !== 'all' && <input type="hidden" name="view" value={view} />}
+        <AdminDirectorySearch
+          value={search}
+          label="Search orders"
+          placeholder="Customer, order ID, phone or address"
+          maxlength={150}
+        />
+      </form>
+    </div>
+    <div class="filter-line">
+      <select
+        class="date-filter"
+        aria-label="Market date"
+        name="run"
+        form="order-filters"
+        data-auto-submit
+      >
+        <option value="">All market dates</option>
+        {dateOptions(dates).map((date) => (
+          <option selected={date.id === runId} value={date.id}>
+            {dateOption(date)}
+          </option>
+        ))}
+      </select>
+      {view === 'all' ? (
+        <label class="check">
+          <input
+            type="checkbox"
+            form="order-filters"
+            name="includeCancelled"
+            value="1"
+            checked={includeCancelled}
+            data-auto-submit
+          />
+          Show cancelled orders
+        </label>
+      ) : (
+        includeCancelled && (
+          <input
+            form="order-filters"
+            type="hidden"
+            name="includeCancelled"
+            value="1"
+          />
+        )
+      )}
+    </div>
+    {loaded && (
+      <AdminDirectoryList
+        label="Order directory"
+        columns={['Customer', 'Market date', 'Driver', 'Status', 'Total']}
+        {total}
+        {page}
+        {limit}
+        {url}
+        {clear}
+        empty={clear ? 'No matching orders.' : 'No orders to show.'}
+      >
+        {orders.map((order) => (
+          <AdminOrderRow
+            {order}
+            date={byId.get(order.runId)}
+            {drivers}
+            open={selected === order.id}
+            action={url()}
+          />
+        ))}
+      </AdminDirectoryList>
     )}
   </div>
-
-  <form method="get" class="orders-filter" data-admin-filter>
-    <label>
-      <input
-        type="checkbox"
-        name="includeCancelled"
-        value="1"
-        checked={includeCancelled}
-      />
-      Show cancelled orders
-    </label>
-    <noscript>
-      <button class="quiet-button">Update view</button>
-    </noscript>
-  </form>
 </AdminLayout>

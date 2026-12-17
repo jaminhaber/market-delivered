@@ -1,242 +1,339 @@
 ---
-import Button from '../../components/Button.astro';
 import AdminLayout from '../../layouts/AdminLayout.astro';
-import { adminRequest, adminForm, type AdminApi } from '../../server/admin';
-import { messageFor, money } from '../../server/market';
+import AdminDirectoryAdd from '../../components/AdminDirectoryAdd.astro';
+import AdminDirectoryList from '../../components/AdminDirectoryList.astro';
+import AdminDirectorySearch from '../../components/AdminDirectorySearch.astro';
+import AdminDirectoryViews from '../../components/AdminDirectoryViews.astro';
+import AdminEditLabel from '../../components/AdminEditLabel.astro';
+import AdminMarketForm from '../../components/AdminMarketForm.astro';
+import AdminScheduleForm from '../../components/AdminScheduleForm.astro';
+import { adminRequest } from '../../server/admin';
+import { directoryId } from '../../server/admin-directory';
+import {
+  adminFilters,
+  matches,
+  pageContaining,
+  shortDate,
+  type MarketDate,
+} from '../../server/admin-workspace';
+import {
+  days,
+  marketForm,
+  marketViews,
+  scheduleState,
+  type Market,
+  type MarketForm,
+  type Hours,
+} from '../../server/admin-markets';
+import { messageFor } from '../../server/market';
+import '../../styles/admin-markets.css';
 
 const admin = await adminRequest(Astro);
 if (admin.response) return admin.response;
 const { authorized } = admin;
+const path = '/admin/markets';
+const params = Astro.url.searchParams;
+const {
+  view,
+  url,
+  filtered,
+  limit,
+  page: requestedPage,
+  search,
+} = adminFilters(path, params, marketViews);
+let markets: Market[] = [];
+let schedules: Hours[] = [];
+let dates: MarketDate[] = [];
+let form: MarketForm | undefined;
 let error = admin.error;
-let markets: Awaited<ReturnType<AdminApi['markets']['list']['query']>> = [];
-let schedules: Awaited<ReturnType<AdminApi['admin']['schedules']['query']>> =
-  [];
-const days = [
-  'Sunday',
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-];
-const time = (minutes: number) =>
-  `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
-
-try {
-  if (admin.api) {
-    const api = admin.api;
-    if (Astro.request.method === 'POST') {
-      const { form, field, numeric, cents, minute, intent } = await adminForm(
-        Astro.request,
-        ['market', 'schedule'],
-      );
-      if (intent === 'market') {
-        await api.admin.createMarket.mutate({
-          name: field('name'),
-          address: field('address'),
-          timezone: field('timezone'),
-        });
-      }
-      if (intent === 'schedule') {
-        await api.admin.saveSchedule.mutate({
-          marketId: field('marketId'),
-          weekday: numeric('weekday'),
-          opensMinute: minute('opens'),
-          closesMinute: minute('closes'),
-          cutoffMinutes: numeric('cutoffHours') * 60,
-          deliveryDurationMinutes: numeric('deliveryHours') * 60,
-          deliveryFeeCents: cents('fee'),
-          skipThanksgiving: form.has('skipThanksgiving'),
-          active: form.has('active'),
-        });
-        const scheduled = await api.admin.runSchedulingJob.mutate();
-        if (scheduled.status === 'skipped')
-          throw new Error(
-            'Hours saved. Scheduling was busy. Run scheduling again from Jobs.',
-          );
-      }
-      const next = new URL(Astro.url);
-      next.searchParams.set('saved', '1');
-      return Astro.redirect(next.pathname + next.search, 303);
+let loaded = false;
+if (admin.api) {
+  const api = admin.api.admin;
+  if (Astro.request.method === 'POST') {
+    try {
+      form = await marketForm(Astro.request);
+      const result = await form.save(api);
+      return Astro.redirect(url({ ...result, page: '' }), 303);
+    } catch (problem) {
+      error = messageFor(problem);
     }
-    [markets, schedules] = await Promise.all([
-      api.markets.list.query(),
-      api.admin.schedules.query(),
-    ]);
   }
-} catch (problem) {
-  error = messageFor(problem);
+  try {
+    [markets, schedules, dates] = await Promise.all([
+      api.markets.query(),
+      api.schedules.query(),
+      api.marketDates.query(),
+    ]);
+    loaded = true;
+  } catch (problem) {
+    error ||= messageFor(problem);
+  }
 }
+const saved = directoryId(params.get('savedMarket'));
+const target =
+  directoryId(form?.id ?? null) || saved || directoryId(params.get('market'));
+const savedSchedule = directoryId(params.get('hours'));
+const adding = !!(params.has('add') || (form?.intent === 'market' && !form.id));
+const now = new Date();
+const rows = markets
+  .map((market) => {
+    const hours = schedules.filter((row) => row.market.id === market.id);
+    const runs = dates.filter((row) => row.marketId === market.id);
+    const upcoming = runs.filter(
+      (row) => row.status === 'scheduled' && new Date(row.startsAt) > now,
+    );
+    const state = scheduleState(hours);
+    return { market, hours, state, upcoming, locked: runs.length > 0 };
+  })
+  .filter(
+    ({ market, state, hours }) =>
+      (view === 'all' || view === state) &&
+      matches(
+        search,
+        market.name,
+        market.address,
+        ...hours.map(({ schedule }) => days[schedule.weekday]!),
+      ),
+  );
+const { page, offset } = pageContaining(
+  rows.findIndex((row) => row.market.id === target),
+  requestedPage,
+  limit,
+);
+if (loaded && offset && offset >= rows.length && !error)
+  return Astro.redirect(url({ page: '' }), 303);
+const visible = rows.slice(offset, offset + limit);
+const outside = target && !visible.some((row) => row.market.id === target);
+const action = url({ page: page > 1 ? String(page) : '' });
 ---
 
-<AdminLayout title="Markets" authorized={authorized} error={error}>
-  <details class="admin-record">
-    <summary>Add a market</summary>
-    <form
-      method="post"
-      class="shop-form admin-edit-form"
-      aria-label="Add market"
-    >
-      <input type="hidden" name="intent" value="market" />
-      <label>
-        Market name
-        <input name="name" required minlength="2" maxlength="150" />
-      </label>
-      <label>
-        Market address
-        <input name="address" required minlength="5" maxlength="500" />
-      </label>
-      <label>
-        Time zone
-        <input name="timezone" required value="America/Los_Angeles" />
-      </label>
-      <Button>Add market</Button>
-    </form>
-  </details>
-  {!markets.length && <p>No markets yet.</p>}
-  {markets.map((market) => (
-    <article class="admin-record">
-      <h3>{market.name}</h3>
-      <p>
-        {market.address}
-        <br />
-        {market.timezone}
+<AdminLayout title="Markets" {authorized} {error}>
+  <AdminDirectoryAdd
+    slot="actions"
+    href={url({ add: '1' })}
+    target="add-market"
+    expanded={adding}
+  >
+    Add market
+  </AdminDirectoryAdd>
+  <div class="admin-directory work-list market-directory">
+    {saved && !error && (
+      <p class="feedback" role="status">
+        {savedSchedule ? 'Weekly hours saved.' : 'Market saved.'}
+        <a
+          class="plain"
+          href={
+            outside
+              ? `/admin/markets?market=${saved}#market-${saved}`
+              : `#market-${saved}`
+          }
+        >
+          View market
+        </a>
       </p>
-    </article>
-  ))}
-  {markets.length > 0 && (
-    <details class="admin-record">
-      <summary>Add or update weekly hours</summary>
-      <p>
-        Times use the selected market’s time zone. Saving an existing market and
-        weekday changes future open dates without orders. Check the dates below
-        before saving. Dates with orders keep their times and fees. Cancelled
-        dates stay cancelled.
+    )}
+    {savedSchedule && params.has('retry') && (
+      <p class="feedback" role="alert">
+        New dates could not be confirmed.{' '}
+        <a class="inline-link" href="/admin/jobs">
+          Retry scheduling in Jobs
+        </a>
+        .
       </p>
-      <form
-        method="post"
-        class="shop-form admin-edit-form"
-        aria-label="Weekly market hours"
+    )}
+    {error && form?.id && outside && (
+      <a
+        class="plain"
+        href={`/admin/markets?market=${target}#market-${target}`}
       >
-        <input type="hidden" name="intent" value="schedule" />
-        <label>
-          Market
-          <select aria-label="Market" name="marketId">
-            {markets.map((market) => (
-              <option value={market.id}>{market.name}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Weekday
-          <select aria-label="Weekday" name="weekday">
-            {days.map((name, i) => (
-              <option value={i}>{name}</option>
-            ))}
-          </select>
-        </label>
-        <div class="form-pair">
-          <label>
-            Opens
-            <input type="time" name="opens" value="09:00" required />
-          </label>
-          <label>
-            Closes
-            <input type="time" name="closes" value="13:00" required />
-          </label>
-        </div>
-        <label>
-          Ordering cutoff (hours before opening)
-          <input
-            type="number"
-            name="cutoffHours"
-            min="0"
-            max="168"
-            step="1"
-            value="12"
-            required
-          />
-        </label>
-        <label>
-          Delivery window (hours from opening)
-          <input
-            type="number"
-            name="deliveryHours"
-            min="1"
-            max="24"
-            step="1"
-            value="4"
-            required
-          />
-        </label>
-        <label>
-          Delivery fee ($)
-          <input
-            type="number"
-            name="fee"
-            min="0"
-            max="1000"
-            step="0.01"
-            value="5.00"
-            required
-          />
-        </label>
-        <label class="admin-checkbox">
-          <input type="checkbox" name="active" checked />
-          Active schedule
-        </label>
-        <label class="admin-checkbox">
-          <input type="checkbox" name="skipThanksgiving" />
-          Skip Thanksgiving
-        </label>
-        {schedules.map(
-          ({ market, schedule, dates }) =>
-            dates.length > 0 && (
-              <div>
-                <strong>
-                  {market.name} · {days[schedule.weekday]}
-                </strong>
-                <ul>
-                  {dates.map((date) => (
-                    <li>
-                      {new Date(date.startsAt).toLocaleDateString('en-US', {
-                        timeZone: market.timezone,
-                        dateStyle: 'medium',
-                      })}
-                      {' · '}
-                      {date.hasOrders
-                        ? 'Has orders, keeps existing hours'
-                        : 'Eligible for new hours'}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ),
-        )}
-        <p>
-          Hours apply to active schedules. A date keeps its hours if the new
-          cutoff has already passed.
-        </p>
-        <Button>Save weekly hours</Button>
+        Review market
+      </a>
+    )}
+    <div class="directory-create" id="add-market" hidden={!adding}>
+      <AdminMarketForm {action} draft={adding ? form?.field : undefined} />
+    </div>
+    <div class="toolbar">
+      <AdminDirectoryViews
+        label="Market views"
+        views={marketViews}
+        {view}
+        {url}
+      />
+      <form
+        method="get"
+        action="/admin/markets#admin-heading"
+        role="search"
+        aria-label="Filter markets"
+      >
+        {view !== 'all' && <input type="hidden" name="view" value={view} />}
+        <AdminDirectorySearch
+          label="Search markets"
+          placeholder="Market, address or weekday"
+          maxlength={150}
+          value={search}
+        />
       </form>
-    </details>
-  )}
-  <h3>Weekly schedules</h3>
-  {!schedules.length && <p>No recurring schedules yet.</p>}
-  {schedules.map(({ market, schedule }) => (
-    <article class="admin-record">
-      <h3>
-        {market.name} · {days[schedule.weekday]}
-      </h3>
-      <p>
-        {time(schedule.opensMinute)}–{time(schedule.closesMinute)} (
-        {market.timezone}) · {money(schedule.deliveryFeeCents)} delivery
-        <br />
-        {schedule.cutoffMinutes / 60} hour ordering cutoff ·{' '}
-        {schedule.active ? 'Active' : 'Paused'}
-        {schedule.skipThanksgiving && ' · Skips Thanksgiving'}
-      </p>
-    </article>
-  ))}
+    </div>
+    {loaded && (
+      <AdminDirectoryList
+        label="Market directory"
+        columns={['Market', 'Weekly hours', 'Next date', 'Schedule']}
+        total={rows.length}
+        {page}
+        {limit}
+        {url}
+        clear={filtered ? path : undefined}
+        empty={filtered ? 'No matching markets.' : 'No markets yet.'}
+      >
+        <p slot="empty">Add a market, then set weekly hours to create dates.</p>
+        {visible.map(({ market, hours, state, upcoming, locked }) => {
+          const freeDays = days
+            .map((_, i) => i)
+            .filter((i) => !hours.some((row) => row.schedule.weekday === i));
+          const edit = form?.id === market.id ? form : undefined;
+          const active = hours.filter((row) => row.schedule.active);
+          const preview = active.length ? active : hours;
+          const namedDays = preview
+            .map(({ schedule }) => days[schedule.weekday]?.slice(0, 3))
+            .join(', ');
+          const next = upcoming[0];
+          return (
+            <details
+              class="directory-row market-row"
+              name="market"
+              id={`market-${market.id}`}
+              open={target === market.id}
+            >
+              <summary
+                class="directory-grid"
+                aria-label={`Edit ${market.name}, ${market.address}`}
+                aria-description={`${marketViews[state]}, ${namedDays}`}
+              >
+                <span class="identity">
+                  <strong>{market.name}</strong>
+                  <span class="secondary">{market.address}</span>
+                </span>
+                <span class="row-note">{namedDays || 'No hours set'}</span>
+                <span class:list={['row-note', next && 'next-date']}>
+                  {next
+                    ? shortDate(next.startsAt, market.timezone)
+                    : 'No date scheduled'}
+                </span>
+                <span
+                  class="state"
+                  data-state={
+                    state === 'active'
+                      ? 'good'
+                      : state === 'empty'
+                        ? 'attention'
+                        : ''
+                  }
+                >
+                  {state === 'empty' ? 'Not set' : marketViews[state]}
+                </span>
+                <AdminEditLabel />
+              </summary>
+              <div class="editor">
+                <div class="detail-stack">
+                  <AdminMarketForm
+                    {market}
+                    {locked}
+                    {action}
+                    draft={
+                      edit?.intent === 'market' &&
+                      edit.expectedVersion === market.version
+                        ? edit.field
+                        : undefined
+                    }
+                  />
+                  <div class="weekly-hours">
+                    <h2>Weekly hours</h2>
+                    {hours.map((row) => (
+                      <AdminScheduleForm
+                        {market}
+                        {action}
+                        hours={row}
+                        open={
+                          savedSchedule === row.schedule.id ||
+                          (edit?.intent === 'schedule' &&
+                            edit.weekday === row.schedule.weekday)
+                        }
+                        draft={
+                          edit?.intent === 'schedule' &&
+                          edit.expectedVersion === row.version
+                            ? edit.field
+                            : undefined
+                        }
+                      />
+                    ))}
+                    {freeDays.length > 0 && (
+                      <AdminScheduleForm
+                        {market}
+                        {action}
+                        weekdays={freeDays}
+                        open={
+                          edit?.intent === 'schedule' &&
+                          freeDays.includes(edit.weekday)
+                        }
+                        draft={
+                          edit?.intent === 'schedule' &&
+                          !edit.expectedVersion &&
+                          freeDays.includes(edit.weekday)
+                            ? edit.field
+                            : undefined
+                        }
+                      />
+                    )}
+                  </div>
+                </div>
+                <div class="record-tools">
+                  <h2>Upcoming dates</h2>
+                  {upcoming.length ? (
+                    upcoming.map((date) => (
+                      <div class="date-links">
+                        <strong>
+                          {shortDate(date.startsAt, date.timezone, true)}
+                        </strong>
+                        <p>
+                          {new Date(date.cutoffAt) > now
+                            ? `Cutoff ${shortDate(date.cutoffAt, date.timezone, true)}`
+                            : 'Ordering closed'}
+                        </p>
+                        <div class="actions">
+                          <a
+                            class="plain"
+                            href={`/admin/inventory?run=${date.id}#admin-heading`}
+                          >
+                            Inventory
+                          </a>
+                          <a
+                            class="plain"
+                            href={`/admin/orders?run=${date.id}#admin-heading`}
+                          >
+                            Orders
+                          </a>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <p>
+                      {state === 'active'
+                        ? 'No upcoming dates. Check scheduling in Jobs.'
+                        : 'Set active weekly hours to create dates.'}
+                    </p>
+                  )}
+                  <a
+                    class="plain"
+                    href="/admin/jobs?view=scheduling#admin-heading"
+                  >
+                    Scheduling history
+                  </a>
+                </div>
+              </div>
+            </details>
+          );
+        })}
+      </AdminDirectoryList>
+    )}
+  </div>
 </AdminLayout>

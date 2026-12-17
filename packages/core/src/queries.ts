@@ -1,4 +1,15 @@
-import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  ilike,
+  inArray,
+  or,
+  sql,
+} from 'drizzle-orm';
 import * as s from '@market/db';
 import {
   ensure,
@@ -6,28 +17,44 @@ import {
   canCancelOrder,
   type Actor,
 } from './operations.js';
-export function recentJobRuns(db: s.Database, includeEmpty = false) {
+export function recentJobRuns(
+  db: s.Database,
+  includeEmpty = false,
+  options: {
+    name?: string;
+    failed?: boolean;
+    offset?: number;
+  } = {},
+) {
   return db
-    .select()
+    .select({
+      ...getTableColumns(s.backgroundJobRuns),
+      total: sql<number>`count(*) over ()`.mapWith(Number),
+    })
     .from(s.backgroundJobRuns)
     .where(
       s.networkWhere(
         db,
         s.backgroundJobRuns,
-        includeEmpty
-          ? undefined
-          : or(
-              eq(s.backgroundJobRuns.status, 'failed'),
-              gt(s.backgroundJobRuns.impactedEntities, 0),
-            ),
+        and(
+          options.name ? eq(s.backgroundJobRuns.name, options.name) : undefined,
+          options.failed ? eq(s.backgroundJobRuns.status, 'failed') : undefined,
+          includeEmpty
+            ? undefined
+            : or(
+                eq(s.backgroundJobRuns.status, 'failed'),
+                gt(s.backgroundJobRuns.impactedEntities, 0),
+              ),
+        ),
       ),
     )
     .orderBy(desc(s.backgroundJobRuns.startedAt), desc(s.backgroundJobRuns.id))
-    .limit(20);
+    .limit(20)
+    .offset(options.offset ?? 0);
 }
-export async function orderDetails(
+export async function orderDetails<T extends typeof s.orders.$inferSelect>(
   db: s.Database,
-  rows: (typeof s.orders.$inferSelect)[],
+  rows: T[],
 ) {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
@@ -170,14 +197,22 @@ function orderRows(
   db: s.Database,
   input: {
     customerId?: string;
+    search?: string;
     runId?: string;
     statuses?: (typeof s.orderStatus.enumValues)[number][];
     limit?: number;
     offset?: number;
   },
 ) {
+  const search = input.search;
+  const term = '%' + (search || '').replace(/[\\%_]/g, '\\$&') + '%';
+  const digits =
+    search && /^[\d() .+-]+$/.test(search) ? search.replace(/\D/g, '') : '';
   return db
-    .select()
+    .select({
+      ...getTableColumns(s.orders),
+      total: sql<number>`count(*) over ()`.mapWith(Number),
+    })
     .from(s.orders)
     .where(
       s.networkWhere(
@@ -188,6 +223,16 @@ function orderRows(
             ? eq(s.orders.customerId, input.customerId)
             : undefined,
           input.runId ? eq(s.orders.runId, input.runId) : undefined,
+          search
+            ? or(
+                ilike(sql`${s.orders.id}::text`, term),
+                ilike(s.orders.customerName, term),
+                ilike(s.orders.address, term),
+                digits
+                  ? sql`regexp_replace(${s.orders.phone}, '[^0-9]', '', 'g') like ${'%' + digits + '%'}`
+                  : undefined,
+              )
+            : undefined,
           input.statuses?.length
             ? inArray(s.orders.status, input.statuses)
             : undefined,

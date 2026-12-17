@@ -1,112 +1,259 @@
 ---
-import Button from '../../components/Button.astro';
 import AdminLayout from '../../layouts/AdminLayout.astro';
-import { adminRequest, adminForm, type AdminApi } from '../../server/admin';
-import { messageFor, dateLabel } from '../../server/market';
+import AdminDirectoryList from '../../components/AdminDirectoryList.astro';
+import AdminDirectoryViews from '../../components/AdminDirectoryViews.astro';
+import AdminEditLabel from '../../components/AdminEditLabel.astro';
+import { adminRequest, adminForm } from '../../server/admin';
+import {
+  adminFilters,
+  shortDate,
+  type Admin,
+} from '../../server/admin-workspace';
+import { messageFor } from '../../server/market';
 
 const admin = await adminRequest(Astro);
 if (admin.response) return admin.response;
 const { authorized } = admin;
+const params = Astro.url.searchParams;
+const path = '/admin/jobs';
+const views = {
+  all: 'All jobs',
+  scheduling: 'Scheduling',
+  closing: 'Market closing',
+  failed: 'Failures',
+};
+const includeEmpty = params.get('includeEmpty') === '1';
+const { view, url, limit, page, offset, filtered } = adminFilters(
+  path,
+  params,
+  views,
+  { includeEmpty: includeEmpty ? '1' : '' },
+);
 let error = admin.error;
-let jobs: Awaited<ReturnType<AdminApi['admin']['jobs']['query']>> = [];
-const includeEmpty = Astro.url.searchParams.get('includeEmpty') === '1';
-try {
-  if (admin.api) {
-    const api = admin.api;
-    if (Astro.request.method === 'POST') {
+let jobs: Awaited<ReturnType<Admin['jobs']['query']>> = [];
+let loaded = false;
+const zone = 'America/Los_Angeles';
+const created = params.get('created');
+if (admin.api) {
+  const api = admin.api.admin;
+  if (Astro.request.method === 'POST') {
+    try {
       await adminForm(Astro.request, ['run-jobs']);
-      const result = await api.admin.runSchedulingJob.mutate();
+      const result = await api.runSchedulingJob.mutate();
       if (result.status === 'skipped')
         throw new Error(
-          'A scheduling job is already running. Check the job history below.',
+          'A scheduling job is already running. Refresh the history in a moment.',
         );
-      const next = new URL(Astro.url);
-      next.searchParams.set('saved', '1');
-      return Astro.redirect(next.pathname + next.search, 303);
+      return Astro.redirect(
+        url({ page: '', created: String(result.runsCreated) }),
+        303,
+      );
+    } catch (problem) {
+      error = messageFor(problem);
     }
-    jobs = await api.admin.jobs.query({ includeEmpty });
   }
-} catch (problem) {
-  error = messageFor(problem);
+  try {
+    jobs = await api.jobs.query({
+      includeEmpty,
+      offset,
+      failed: view === 'failed',
+      name:
+        view === 'scheduling'
+          ? 'generate-market-runs'
+          : view === 'closing'
+            ? 'close-expired-markets'
+            : undefined,
+    });
+    loaded = true;
+    if (!jobs.length && offset && !error)
+      return Astro.redirect(url({ page: '' }), 303);
+  } catch (problem) {
+    error ||= messageFor(problem);
+  }
 }
+const total = jobs[0]?.total || 0;
+const clear = filtered || includeEmpty ? path : undefined;
+const jobName = (name: string) =>
+  name === 'generate-market-runs'
+    ? 'Schedule market dates'
+    : name === 'close-expired-markets'
+      ? 'Close expired markets'
+      : name;
 ---
 
-<AdminLayout title="Jobs" authorized={authorized} error={error}>
-  <p>
-    Recent scheduling and market-closing jobs for Silverstreak. Showing the
-    latest 20 {includeEmpty ? 'runs' : 'runs with changes or failures'}.
-  </p>
-  <form method="post">
+<AdminLayout title="Jobs" {authorized} {error}>
+  <form slot="actions" method="post" action={url()}>
     <input type="hidden" name="intent" value="run-jobs" />
-    <Button>Run scheduling job</Button>
+    <button class="primary">Run scheduling job</button>
   </form>
-  {!jobs.length ? (
-    <p>{includeEmpty ? 'No job runs yet.' : 'No changes or failures yet.'}</p>
-  ) : (
-    <div
-      class="admin-table-wrap"
-      role="region"
-      aria-label="Job history"
-      tabindex="0"
-    >
-      <table aria-label="Job runs">
-        <thead>
-          <tr>
-            <th scope="col">Started</th>
-            <th scope="col">Job</th>
-            <th scope="col">Status</th>
-            <th
-              scope="col"
-              title="Market dates created or closed, plus orders cancelled"
-            >
-              Impacted entities
-            </th>
-            <th scope="col">Details</th>
-          </tr>
-        </thead>
-        <tbody>
-          {jobs.map((job) => (
-            <tr>
-              <td>{dateLabel(job.startedAt, 'America/Los_Angeles')}</td>
-              <th scope="row">{job.name}</th>
-              <td>{job.status}</td>
-              <td>{job.impactedEntities}</td>
-              <td>
-                <details>
-                  <summary>View details</summary>
-                  <p>
-                    {job.source}
-                    <br />
-                    {job.schedulesProcessed} schedules processed ·{' '}
-                    {job.runsCreated} dates created · {job.runsClosed} dates
-                    closed · {job.ordersCancelled} orders cancelled
-                  </p>
-                  {job.error && (
-                    <p class="shop-notice" role="alert">
-                      {job.error}
-                    </p>
-                  )}
-                </details>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+  <div class="admin-directory work-list jobs-directory">
+    {!error && created && /^\d+$/.test(created) && (
+      <p class="feedback" role="status">
+        {created === '0'
+          ? 'Scheduling finished. No new dates were needed.'
+          : `Scheduling created ${created} market ${created === '1' ? 'date' : 'dates'}.`}
+        <a href="/admin/markets" class="plain">
+          View markets
+        </a>
+      </p>
+    )}
+    <div class="toolbar">
+      <AdminDirectoryViews label="Job views" {views} {view} {url} />
+      <form method="get" action="/admin/jobs#admin-heading">
+        {view !== 'all' && <input type="hidden" name="view" value={view} />}
+        <label class="check">
+          <input
+            type="checkbox"
+            name="includeEmpty"
+            value="1"
+            checked={includeEmpty}
+            data-auto-submit
+          />
+          Include empty runs
+        </label>
+        <noscript>
+          <button>Update view</button>
+        </noscript>
+      </form>
     </div>
-  )}
-
-  <form method="get" class="orders-filter" data-admin-filter>
-    <label>
-      <input
-        type="checkbox"
-        name="includeEmpty"
-        value="1"
-        checked={includeEmpty}
-      />
-      Include empty runs
-    </label>
-    <noscript>
-      <button class="quiet-button">Update view</button>
-    </noscript>
-  </form>
+    {loaded && (
+      <AdminDirectoryList
+        label="Job history"
+        columns={['Job', 'Started (Pacific)', 'Status', 'Impact']}
+        {total}
+        {page}
+        {limit}
+        {url}
+        {clear}
+        empty={
+          filtered
+            ? 'No matching runs.'
+            : includeEmpty
+              ? 'No job runs yet.'
+              : 'No changes or failures yet.'
+        }
+      >
+        <p slot="empty">
+          Scheduling creates upcoming dates from active weekly hours.{' '}
+          <a class="inline-link" href="/admin/markets">
+            Review weekly hours
+          </a>
+        </p>
+        {jobs.map((job) => {
+          const name = jobName(job.name);
+          const status =
+            job.status.charAt(0).toUpperCase() + job.status.slice(1);
+          const start = shortDate(job.startedAt, zone, true);
+          const duration = job.finishedAt
+            ? Math.max(
+                0,
+                Date.parse(job.finishedAt) - Date.parse(job.startedAt),
+              )
+            : null;
+          return (
+            <details class="directory-row job-row" name="job">
+              <summary
+                class="directory-grid"
+                aria-label={`View ${name}, ${start}`}
+                aria-description={`${status}, ${job.impactedEntities} changes`}
+              >
+                <span class="identity">
+                  <strong>{name}</strong>
+                  <span class="secondary">
+                    {job.source === 'admin'
+                      ? 'Administrator'
+                      : job.source === 'cli'
+                        ? 'Command line'
+                        : job.source === 'cron'
+                          ? 'Scheduled'
+                          : job.source}
+                  </span>
+                </span>
+                <span class="row-note">{start}</span>
+                <span
+                  class="state"
+                  data-state={
+                    job.status === 'failed'
+                      ? 'error'
+                      : job.status === 'succeeded'
+                        ? 'good'
+                        : 'attention'
+                  }
+                >
+                  {status}
+                </span>
+                <span class="summary-number">
+                  {job.impactedEntities}{' '}
+                  {job.impactedEntities === 1 ? 'change' : 'changes'}
+                </span>
+                <AdminEditLabel label="Details" />
+              </summary>
+              <div class="editor">
+                <div class="detail-stack">
+                  <h2>Run details</h2>
+                  {job.error && <p class="danger">{job.error}</p>}
+                  <dl>
+                    <div>
+                      <dt>Schedules checked</dt>
+                      <dd>{job.schedulesProcessed}</dd>
+                    </div>
+                    <div>
+                      <dt>Dates created</dt>
+                      <dd>{job.runsCreated}</dd>
+                    </div>
+                    <div>
+                      <dt>Dates closed</dt>
+                      <dd>{job.runsClosed}</dd>
+                    </div>
+                    <div>
+                      <dt>Orders cancelled</dt>
+                      <dd>{job.ordersCancelled}</dd>
+                    </div>
+                  </dl>
+                </div>
+                <div class="record-tools">
+                  <strong>
+                    {duration === null
+                      ? 'No finish time recorded'
+                      : `Duration · ${duration < 1000 ? duration + ' ms' : (duration / 1000).toFixed(1) + ' s'}`}
+                  </strong>
+                  <p>Run ID {job.id}</p>
+                  <a
+                    class="plain"
+                    href={
+                      job.ordersCancelled
+                        ? '/admin/orders?includeCancelled=1#admin-heading'
+                        : '/admin/markets#admin-heading'
+                    }
+                  >
+                    {job.ordersCancelled ? 'Review orders' : 'Review markets'}
+                  </a>
+                </div>
+              </div>
+            </details>
+          );
+        })}
+      </AdminDirectoryList>
+    )}
+  </div>
 </AdminLayout>
+<style>
+  .jobs-directory {
+    --columns: minmax(0, 1.8fr) 1.5fr 1.1fr 1fr 100px;
+  }
+  dl {
+    display: grid;
+    gap: 10px 20px;
+    grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+    margin: 0;
+  }
+  dt {
+    color: var(--muted);
+    font-size: 14px;
+  }
+  dd {
+    margin: 2px 0;
+    font-weight: 600;
+    font-size: 18px;
+  }
+</style>

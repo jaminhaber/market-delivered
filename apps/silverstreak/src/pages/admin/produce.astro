@@ -1,87 +1,297 @@
 ---
-import Button from '../../components/Button.astro';
-import AdminLayout from '../../layouts/AdminLayout.astro';
-import { adminRequest, adminForm, type AdminApi } from '../../server/admin';
-import { messageFor } from '../../server/market';
+import AdminDirectoryPagination from '../../components/AdminDirectoryPagination.astro';
+import { directoryId, directoryCount } from '../../server/admin-directory';
+import AdminDirectoryAdd from '../../components/AdminDirectoryAdd.astro';
+import AdminDirectorySearch from '../../components/AdminDirectorySearch.astro';
+import AdminEditLabel from '../../components/AdminEditLabel.astro';
 import AdminProduceForm from '../../components/AdminProduceForm.astro';
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { adminRequest } from '../../server/admin';
+import {
+  categories,
+  listingForm,
+  produceFilters,
+  type Farm,
+  type Listing,
+} from '../../server/admin-produce';
+import { messageFor } from '../../server/market';
+import '../../styles/admin-produce.css';
 
 const admin = await adminRequest(Astro);
 if (admin.response) return admin.response;
 const { authorized } = admin;
+const params = Astro.url.searchParams;
+const { input, filtered, page, url } = produceFilters(params);
+const { category, missingImage, search, farmId, offset, limit } = input;
 let error = admin.error;
-let farms: Awaited<ReturnType<AdminApi['farms']['list']['query']>> = [];
-let produce: Awaited<ReturnType<AdminApi['produce']['list']['query']>> = [];
-const farmId = Astro.url.searchParams.get('farmId') || '';
-try {
-  if (admin.api) {
-    const api = admin.api;
-    if (Astro.request.method === 'POST') {
-      const { field } = await adminForm(Astro.request, ['produce']);
-      const input = {
-        name: field('name'),
-        description: field('description'),
-        farmId: field('farmId'),
-        category: field('category') as 'Vegetables' | 'Fruit' | 'Herbs',
-        unit: field('unit') as 'lb' | 'bunch' | 'basket' | 'each',
-      };
-      if (field('id'))
-        await api.admin.updateProduce.mutate({ id: field('id'), ...input });
-      else await api.admin.createProduce.mutate(input);
-      const next = new URL(Astro.url);
-      next.searchParams.set('saved', '1');
-      return Astro.redirect(next.pathname + next.search, 303);
+let farms: Farm[] = [];
+let listings: Listing[] = [];
+let form: Awaited<ReturnType<typeof listingForm>> | undefined;
+let loaded = false;
+if (admin.api) {
+  const api = admin.api;
+  if (Astro.request.method === 'POST') {
+    try {
+      form = await listingForm(Astro.request);
+      const item = await form.save(api.admin);
+      return Astro.redirect(url({ savedItem: item.id }), 303);
+    } catch (problem) {
+      error = messageFor(problem);
     }
-    [farms, produce] = await Promise.all([
-      api.farms.list.query(),
-      api.produce.list.query({ farmId: farmId || undefined }),
-    ]);
   }
-} catch (problem) {
-  error = messageFor(problem);
+  try {
+    [farms, listings] = await Promise.all([
+      api.farms.list.query(),
+      api.admin.produce.query(input),
+    ]);
+    loaded = true;
+    if (!listings.length && offset && !error)
+      return Astro.redirect(
+        url({
+          page: '',
+          savedItem: directoryId(params.get('savedItem')) || '',
+        }),
+        303,
+      );
+  } catch (problem) {
+    error ||= messageFor(problem);
+  }
 }
+const total = listings[0]?.total || 0;
+const count = directoryCount(total, limit, offset);
+const savedId = !error && directoryId(params.get('savedItem'));
+const editing = form?.id || savedId || input.id;
+const saved = listings.find((item) => item.id === savedId);
+const movedId =
+  loaded && form?.id && !listings.some((item) => item.id === form?.id)
+    ? directoryId(form.id)
+    : undefined;
+const canAdd = farms.some((farm) => farm.active);
+const adding = !!(form && !form.id) || params.has('add');
+const tabs = [
+  { label: 'All produce', value: '' },
+  ...categories.map((value) => ({ label: value, value })),
+  { label: 'Missing images', value: 'missing' },
+];
+const view = missingImage ? 'missing' : category || '';
 ---
 
 <AdminLayout title="Produce" authorized={authorized} error={error}>
-  <p>
-    Manage produce listings. Set prices and stock for each market date in
-    Inventory. Showing up to 100 listings.
-  </p>
-  <form method="get" class="market-picker" aria-label="Filter produce">
-    <label>
-      Filter by farm
-      <select name="farmId">
-        <option value="">All farms</option>
-        {farms.map((farm) => (
-          <option value={farm.id} selected={farm.id === farmId}>
-            {farm.name}
-            {!farm.active && ' (inactive)'}
-          </option>
-        ))}
-      </select>
-    </label>
-    <Button>Filter produce</Button>
-    {farmId && (
-      <a class="quiet-link" href="/admin/produce">
-        Clear filter
-      </a>
+  <Fragment slot="actions">
+    {canAdd ? (
+      <AdminDirectoryAdd
+        href={url({ add: '1' })}
+        target="add-produce"
+        expanded={adding}
+      >
+        Add produce
+      </AdminDirectoryAdd>
+    ) : (
+      loaded && (
+        <a class="primary" href="/admin/farms">
+          Manage farms
+        </a>
+      )
     )}
-  </form>
-  {!farms.some((farm) => farm.active) && (
-    <p>Add an active farm before creating produce.</p>
-  )}
-  <details class="admin-record">
-    <summary>Add produce</summary>
-    <AdminProduceForm farms={farms} />
-  </details>
-  {!produce.length && (
-    <p>{farmId ? 'No produce for this farm.' : 'No produce yet.'}</p>
-  )}
-  {produce.map((item) => (
-    <details class="admin-record">
-      <summary>
-        {item.name} · {item.farm.name} · {item.category}
-      </summary>
-      <AdminProduceForm item={item} farms={farms} />
-    </details>
-  ))}
+  </Fragment>
+  <div class="admin-directory produce-directory">
+    {movedId && (
+      <p class="feedback">
+        This listing is outside the current results.
+        <a class="plain" href={`/admin/produce?item=${movedId}#admin-heading`}>
+          Review listing
+        </a>
+      </p>
+    )}
+    {savedId && (
+      <p class="feedback" role="status">
+        {saved ? `${saved.name} saved.` : 'Listing saved outside this view.'}
+        <a
+          class="plain"
+          href={
+            saved
+              ? `#listing-${saved.id}`
+              : `/admin/produce?item=${savedId}#admin-heading`
+          }
+        >
+          View listing
+        </a>
+      </p>
+    )}
+    {loaded && !canAdd && (
+      <p class="feedback">Add or reactivate a farm before creating produce.</p>
+    )}
+    {canAdd && (
+      <div id="add-produce" class="directory-create" hidden={!adding}>
+        <AdminProduceForm
+          {farms}
+          action={url()}
+          draft={adding ? form?.draft : undefined}
+          defaultFarm={farmId}
+          defaultCategory={category}
+        />
+      </div>
+    )}
+    <div class="toolbar">
+      <nav aria-label="Produce views">
+        {tabs.map(({ label, value }) => (
+          <a
+            aria-current={value === view ? 'page' : undefined}
+            href={url({
+              category: value === 'missing' ? '' : value,
+              missingImage: value === 'missing' ? '1' : '',
+              page: '',
+              item: '',
+            })}
+          >
+            {label}
+          </a>
+        ))}
+      </nav>
+      <form
+        method="get"
+        action="/admin/produce#admin-heading"
+        role="search"
+        aria-label="Filter produce"
+      >
+        {category && <input type="hidden" name="category" value={category} />}
+        {missingImage && <input type="hidden" name="missingImage" value="1" />}
+        <select name="farmId" aria-label="Filter by farm">
+          <option value="">All farms</option>
+          {farms.map((farm) => (
+            <option value={farm.id} selected={farm.id === farmId}>
+              {farm.name}
+              {!farm.active && ' (inactive)'}
+            </option>
+          ))}
+        </select>
+        <AdminDirectorySearch
+          label="Search produce"
+          value={search}
+          placeholder="Produce or farm name"
+          maxlength={100}
+        />
+      </form>
+    </div>
+    {loaded && (
+      <section aria-label="Produce listings">
+        <div class="directory-grid column-labels">
+          <span class="result-count">
+            Produce <span>({count})</span>
+          </span>
+          <span>Farm</span>
+          <span>Category</span>
+          <span>Sale unit</span>
+          {filtered && (
+            <a class="plain" href="/admin/produce">
+              Clear filters
+            </a>
+          )}
+        </div>
+        {listings.map((item) => (
+          <details
+            class="directory-row produce-row"
+            name="edit-produce"
+            id={`listing-${item.id}`}
+            open={item.id === editing}
+          >
+            <summary
+              class="directory-grid"
+              aria-label={`Edit ${item.name} from ${item.farm.name}`}
+              aria-description={`${item.category}, sold by ${item.unit}`}
+            >
+              <span class="product">
+                <span
+                  class="thumbnail"
+                  title={item.image ? undefined : 'No image'}
+                >
+                  <img
+                    data-thumbnail
+                    src={item.image?.thumbnail}
+                    hidden={!item.image}
+                    loading="lazy"
+                    width="50"
+                    height="50"
+                    alt=""
+                  />
+                  <svg
+                    aria-hidden="true"
+                    width="23"
+                    height="23"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    fill="none"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                    <circle cx="9" cy="9" r="1.7" />
+                    <path d="m4 18 4-4q1-1 2 0l2 2 4-5q1-1 2 0l3 3" />
+                  </svg>
+                </span>
+                <span class="identity">
+                  <strong>{item.name}</strong>
+                  {item.description && (
+                    <span class="secondary description">
+                      {item.description}
+                    </span>
+                  )}
+                </span>
+              </span>
+              <span class="grower">
+                {item.farm.name}
+                {!item.farmActive && (
+                  <span class="state" data-state="suspended">
+                    Inactive farm
+                  </span>
+                )}
+              </span>
+              <span class="product-meta">
+                <span>{item.category}</span>
+                <span>{item.unit}</span>
+              </span>
+              <AdminEditLabel />
+            </summary>
+            <div class="editor">
+              <AdminProduceForm
+                {item}
+                {farms}
+                action={url()}
+                draft={
+                  form?.id === item.id &&
+                  form.expectedUpdatedAt === item.updatedAt
+                    ? form.draft
+                    : undefined
+                }
+              />
+            </div>
+          </details>
+        ))}
+        {!listings.length && (
+          <div class="empty">
+            <strong>
+              {!filtered
+                ? 'No produce yet.'
+                : farmId && !search && !view
+                  ? 'No produce for this farm.'
+                  : 'No matching produce.'}
+            </strong>
+            {filtered ? (
+              <p>Try another search or clear the filters.</p>
+            ) : (
+              canAdd && <p>Choose Add produce to create the first listing.</p>
+            )}
+          </div>
+        )}
+        <AdminDirectoryPagination
+          label="Produce pages"
+          {total}
+          {page}
+          {limit}
+          {url}
+        />
+      </section>
+    )}
+  </div>
 </AdminLayout>

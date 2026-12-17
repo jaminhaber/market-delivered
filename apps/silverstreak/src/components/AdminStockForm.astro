@@ -1,0 +1,121 @@
+---
+import type { CatalogItem, Stock, StockDraft } from '../server/admin-inventory';
+interface Props {
+  action: string;
+  runId: string;
+  editable: boolean;
+  canRepeat: boolean;
+  item?: Stock;
+  options?: CatalogItem[];
+  selected?: string;
+  draft?: StockDraft;
+}
+const { action, runId, editable, canRepeat, item, options, selected, draft } =
+  Astro.props;
+---
+
+<form
+  method="post"
+  {action}
+  class="compact-form"
+  data-close-on-reset={item ? '' : undefined}
+  aria-label={item ? `Inventory for ${item.name}` : 'Add inventory'}
+>
+  <input type="hidden" name="intent" value="inventory" />
+  <input type="hidden" name="runId" value={runId} />
+  {item ? (
+    <>
+      <input type="hidden" name="produceId" value={item.produceId} />
+      <input type="hidden" name="expectedVersion" value={item.version} />
+      <h2>Stock and price</h2>
+      <p>
+        {item.reservedQuantity} reserved. Total quantity includes reservations.
+      </p>
+    </>
+  ) : (
+    <>
+      <h2>Add inventory</h2>
+      <label>
+        Produce
+        <select aria-label="Produce" name="produceId" required>
+          <option value="">Choose produce</option>
+          {options?.map((product) => (
+            <option value={product.id} selected={product.id === selected}>
+              {product.name} · {product.farm} · {product.unit}
+              {!product.farmActive && ' (inactive farm)'}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  )}
+  <div class="form-grid">
+    <label>
+      Price per sale unit ($)
+      <input
+        type="number"
+        inputmode="decimal"
+        name="price"
+        min="0"
+        max="10000"
+        step="0.01"
+        required
+        readonly={!editable}
+        value={draft?.price ?? (item ? (item.priceCents / 100).toFixed(2) : '')}
+      />
+    </label>
+    <label>
+      Total quantity
+      <input
+        type="number"
+        inputmode="numeric"
+        name="quantity"
+        min={item?.reservedQuantity ?? 0}
+        max="100000"
+        step="1"
+        required
+        readonly={!editable}
+        value={draft?.quantity ?? item?.quantity}
+      />
+    </label>
+  </div>
+  <div>
+    <label class="check">
+      <input
+        type="checkbox"
+        name="active"
+        checked={draft?.active ?? item?.active ?? true}
+        disabled={!editable}
+      />
+      Available for ordering
+    </label>
+    {canRepeat && (
+      <div class="repeat">
+        <label class="check">
+          <input type="checkbox" name="repeat" checked={draft?.repeat} />
+          Use these defaults for future dates
+        </label>
+        <p class="hint">
+          Updates later open dates on this weekly schedule. Custom prices,
+          quantities and availability stay in place.
+        </p>
+      </div>
+    )}
+  </div>
+  {editable && (
+    <div class="actions">
+      <button class="primary">
+        {item ? 'Save inventory' : 'Add inventory'}
+      </button>
+      {item && !draft ? (
+        <button class="plain" type="reset">
+          Cancel
+        </button>
+      ) : (
+        <a class="plain" href={action} data-cancel={draft ? undefined : ''}>
+          Cancel
+        </a>
+      )}
+    </div>
+  )}
+</form>

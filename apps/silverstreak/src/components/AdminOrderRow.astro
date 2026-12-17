@@ -1,0 +1,233 @@
+---
+import AdminEditLabel from './AdminEditLabel.astro';
+import { orderStatuses, type Order, type Driver } from '../server/admin-orders';
+import { dateLabel, money } from '../server/market';
+import { shortDate, type MarketDate } from '../server/admin-workspace';
+interface Props {
+  order: Order;
+  date?: MarketDate;
+  drivers: Driver[];
+  open: boolean;
+  action: string;
+}
+const { order, date, drivers, open, action } = Astro.props;
+const timeZone = date?.timezone || 'America/Los_Angeles';
+const number = order.id.slice(0, 8);
+const status = orderStatuses[order.status];
+const tone =
+  order.status === 'delivered'
+    ? 'good'
+    : ['delivery_failed', 'unavailable'].includes(order.status)
+      ? 'error'
+      : order.status === 'placed'
+        ? 'attention'
+        : '';
+const noCharge = order.status === 'cancelled' || order.status === 'unavailable';
+const total = money(order.actualTotalCents ?? order.estimatedTotalCents);
+const estimated = order.actualTotalCents === null;
+const canRelease = order.status === 'placed' || order.status === 'claimed';
+const active = !['delivered', 'cancelled', 'unavailable'].includes(
+  order.status,
+);
+const closed =
+  canRelease &&
+  (order.run.status === 'cancelled' ||
+    new Date(order.run.endsAt) <= new Date());
+const ready = drivers
+  .filter((d) => d.ready)
+  .sort((a, b) => a.name.localeCompare(b.name));
+const unavailable =
+  order.driverId && !ready.some((d) => d.profile.userId === order.driverId);
+const delivery = new Intl.DateTimeFormat('en-US', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone,
+}).formatRange(
+  new Date(order.run.deliveryStartAt),
+  new Date(order.run.deliveryEndAt),
+);
+---
+
+<details
+  class="directory-row order-row"
+  name="order"
+  id={`order-${order.id}`}
+  {open}
+>
+  <summary
+    class="directory-grid"
+    aria-label={`View order ${number} for ${order.customerName}`}
+    aria-description={`${status}, ${order.driver?.name || 'Unassigned'}, ${total}`}
+  >
+    <span class="identity">
+      <strong>{order.customerName}</strong>
+      <span class="secondary">#{number}</span>
+    </span>
+    <span class="row-note order-market">
+      <span>{date?.name}</span>
+      <span class="secondary">{shortDate(order.run.startsAt, timeZone)}</span>
+    </span>
+    <span class="row-note assignment">
+      {order.driver?.name || (active ? 'Unassigned' : '—')}
+    </span>
+    <span class="state" data-state={tone}>
+      {status}
+    </span>
+    <span class="summary-number">
+      {total}
+      {estimated && <small class="secondary"> est.</small>}
+    </span>
+    <AdminEditLabel label="View" />
+  </summary>
+  <div class="editor">
+    <div class="detail-stack">
+      <h2>Delivery</h2>
+      <div>
+        <strong>{delivery}</strong>
+        <p>{order.address}</p>
+        <p>{order.phone}</p>
+        {order.deliveryNotes && (
+          <p class="delivery-note">{order.deliveryNotes}</p>
+        )}
+        {estimated && order.status !== 'cancelled' && (
+          <p>Order cutoff {dateLabel(order.run.cutoffAt, timeZone)}</p>
+        )}
+      </div>
+      <ul class="order-items">
+        {order.items.map((item) => (
+          <li>
+            <div>
+              <strong>
+                {item.fulfilledQuantity ?? item.quantity} × {item.name}
+              </strong>
+              <p>
+                {item.farmName} · {money(item.priceCents)} / {item.unit}
+              </p>
+              {item.fulfilledQuantity !== null &&
+                item.fulfilledQuantity < item.quantity && (
+                  <p class="danger">
+                    {item.quantity} ordered ·{' '}
+                    {item.quantity - item.fulfilledQuantity} unavailable
+                  </p>
+                )}
+            </div>
+            {!noCharge && (
+              <span>
+                {money(
+                  (item.fulfilledQuantity ?? item.quantity) * item.priceCents,
+                )}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <div class="order-total">
+        <span>{estimated ? 'Estimated total' : 'Final total'}</span>
+        <strong>{total}</strong>
+      </div>
+      <p>
+        Delivery fee {money(noCharge ? 0 : order.deliveryFeeCents)}
+        {order.cashRecordedAt &&
+          ` · ${money(order.cashCollectedCents)} collected`}
+      </p>
+      {order.events.length > 0 && (
+        <details class="order-history">
+          <summary>Order history ({order.events.length})</summary>
+          {order.events.map((event) => (
+            <p>
+              {shortDate(event.createdAt, timeZone, true)} ·{' '}
+              {orderStatuses[event.status]}
+              {event.note && ` — ${event.note}`}
+            </p>
+          ))}
+        </details>
+      )}
+    </div>
+    <div class="record-tools">
+      <h2>Driver assignment</h2>
+      {order.driver && (
+        <p>
+          {order.driver.name} · {order.driver.phone}
+        </p>
+      )}
+      {active && !closed ? (
+        <>
+          {unavailable && (
+            <p class="danger">The assigned driver is no longer ready.</p>
+          )}
+          {ready.length || (canRelease && order.driverId) ? (
+            <form
+              method="post"
+              {action}
+              class="compact-form"
+              data-close-on-reset
+              aria-label={`Assign driver for ${number}`}
+            >
+              <input type="hidden" name="intent" value="assign" />
+              <input type="hidden" name="orderId" value={order.id} />
+              <input type="hidden" name="expectedStatus" value={order.status} />
+              <input
+                type="hidden"
+                name="expectedDriverId"
+                value={order.driverId || ''}
+              />
+              <label>
+                Driver
+                <select
+                  name="driverId"
+                  aria-label="Driver"
+                  required={!canRelease || !order.driverId}
+                >
+                  {unavailable && (
+                    <option disabled selected value="">
+                      Choose a replacement
+                    </option>
+                  )}
+                  {canRelease && (
+                    <option value="" selected={!order.driverId}>
+                      Unassigned
+                    </option>
+                  )}
+                  {ready.map((driver) => (
+                    <option
+                      value={driver.profile.userId}
+                      selected={driver.profile.userId === order.driverId}
+                    >
+                      {driver.name} · {driver.profile.phone}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {!canRelease && (
+                <p>In-progress orders need a replacement driver.</p>
+              )}
+              <div class="actions">
+                <button class="primary">Save assignment</button>
+                <button class="plain" type="reset">
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : (
+            <p>No drivers are ready for assignment.</p>
+          )}
+          <a class="plain" href="/admin/users?view=drivers#admin-heading">
+            Manage drivers
+          </a>
+        </>
+      ) : (
+        <p>
+          {closed
+            ? 'This market has closed.'
+            : 'Assignment is closed for this order.'}
+        </p>
+      )}
+      <a
+        class="plain"
+        href={`/admin/inventory?run=${order.runId}#admin-heading`}
+      >
+        View inventory
+      </a>
+    </div>
+  </div>
+</details>

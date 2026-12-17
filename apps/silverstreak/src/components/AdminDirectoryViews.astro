@@ -1,0 +1,21 @@
+---
+import type { directoryUrl } from '../server/admin-directory';
+interface Props {
+  label: string;
+  views: Record<string, string>;
+  view: string;
+  url: ReturnType<typeof directoryUrl>;
+}
+const { label, views, view, url } = Astro.props;
+---
+
+<nav aria-label={label}>
+  {Object.entries(views).map(([key, name]) => (
+    <a
+      aria-current={view === key ? 'page' : undefined}
+      href={url({ view: key === 'all' ? '' : key, page: '' })}
+    >
+      {name}
+    </a>
+  ))}
+</nav>

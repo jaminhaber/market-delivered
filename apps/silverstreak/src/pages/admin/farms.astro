@@ -1,54 +1,211 @@
 ---
-import AdminLayout from '../../layouts/AdminLayout.astro';
-import { adminRequest, adminForm, type AdminApi } from '../../server/admin';
-import { messageFor } from '../../server/market';
+import AdminDirectoryAdd from '../../components/AdminDirectoryAdd.astro';
+import AdminDirectoryPagination from '../../components/AdminDirectoryPagination.astro';
+import AdminDirectorySearch from '../../components/AdminDirectorySearch.astro';
+import AdminEditLabel from '../../components/AdminEditLabel.astro';
 import AdminFarmForm from '../../components/AdminFarmForm.astro';
+import AdminLayout from '../../layouts/AdminLayout.astro';
+import { adminRequest } from '../../server/admin';
+import { directoryCount, directoryId } from '../../server/admin-directory';
+import {
+  farmFilters,
+  farmForm,
+  farmViews,
+  type Farm,
+} from '../../server/admin-farms';
+import { messageFor } from '../../server/market';
+import '../../styles/admin-farms.css';
 
 const admin = await adminRequest(Astro);
 if (admin.response) return admin.response;
 const { authorized } = admin;
+const params = Astro.url.searchParams;
+const { input, filtered, page, url } = farmFilters(params);
+const { view, search, limit, offset } = input;
 let error = admin.error;
-let farms: Awaited<ReturnType<AdminApi['farms']['list']['query']>> = [];
-try {
-  if (admin.api) {
-    const api = admin.api;
-    if (Astro.request.method === 'POST') {
-      const { form, field } = await adminForm(Astro.request, ['farm']);
-      const input = {
-        name: field('name'),
-        location: field('location'),
-        contactPhone: field('contactPhone'),
-        notes: field('notes'),
-        active: form.has('active'),
-      };
-      if (field('id'))
-        await api.admin.updateFarm.mutate({ id: field('id'), ...input });
-      else await api.admin.createFarm.mutate(input);
-      const next = new URL(Astro.url);
-      next.searchParams.set('saved', '1');
-      return Astro.redirect(next.pathname + next.search, 303);
+let farms: Farm[] = [];
+let form: Awaited<ReturnType<typeof farmForm>> | undefined;
+let loaded = false;
+const savedId = directoryId(params.get('savedFarm'));
+if (admin.api) {
+  const api = admin.api.admin;
+  if (Astro.request.method === 'POST') {
+    try {
+      form = await farmForm(Astro.request);
+      const farm = await form.save(api);
+      return Astro.redirect(url({ savedFarm: farm.id }), 303);
+    } catch (problem) {
+      error = messageFor(problem);
     }
-    farms = await api.farms.list.query();
   }
-} catch (problem) {
-  error = messageFor(problem);
+  try {
+    farms = await api.farms.query(input);
+    loaded = true;
+    if (!farms.length && offset && !error)
+      return Astro.redirect(url({ page: '', savedFarm: savedId || '' }), 303);
+  } catch (problem) {
+    error ||= messageFor(problem);
+  }
 }
+const total = farms[0]?.total || 0;
+const adding = !!(form && !form.id) || params.has('add');
+const target = directoryId(form?.id ?? null) || (!error && savedId);
+const current = farms.find((farm) => farm.id === target);
+const editing = target || input.id;
 ---
 
 <AdminLayout title="Farms" authorized={authorized} error={error}>
-  <p>Manage the growers and vendors supplying Silverstreak.</p>
-  <details class="admin-record">
-    <summary>Add a farm</summary>
-    <AdminFarmForm />
-  </details>
-  {!farms.length && <p>No farms yet.</p>}
-  {farms.map((farm) => (
-    <details class="admin-record">
-      <summary>
-        {farm.name} · {farm.location}
-        {!farm.active && ' · Inactive'}
-      </summary>
-      <AdminFarmForm farm={farm} />
-    </details>
-  ))}
+  <AdminDirectoryAdd
+    slot="actions"
+    href={url({ add: '1' })}
+    target="add-farm"
+    expanded={adding}
+  >
+    Add farm
+  </AdminDirectoryAdd>
+  <div class="admin-directory farm-directory">
+    {loaded && target && !current && (
+      <p class="feedback" role="status">
+        {error
+          ? 'This farm is outside the current results.'
+          : 'Farm saved outside this view.'}
+        <a class="plain" href={`/admin/farms?farmId=${target}#admin-heading`}>
+          View farm
+        </a>
+      </p>
+    )}
+    {!error && current && (
+      <p class="feedback" role="status">
+        {current.name} saved.
+        <a class="plain" href={`#farm-${current.id}`}>
+          View farm
+        </a>
+      </p>
+    )}
+    <div id="add-farm" class="directory-create" hidden={!adding}>
+      <AdminFarmForm action={url()} draft={adding ? form?.draft : undefined} />
+    </div>
+    <div class="toolbar">
+      <nav aria-label="Farm views">
+        {(
+          [
+            ['all', 'active', 'inactive'],
+            ['empty', 'missingPhone'],
+          ] as const
+        ).map((group) => (
+          <div class="farm-views">
+            {group.map((key) => (
+              <a
+                aria-current={key === view ? 'page' : undefined}
+                href={url({
+                  view: key === 'all' ? '' : key,
+                  page: '',
+                  farmId: '',
+                })}
+              >
+                {farmViews[key]}
+              </a>
+            ))}
+          </div>
+        ))}
+      </nav>
+      <form
+        method="get"
+        action="/admin/farms#admin-heading"
+        role="search"
+        aria-label="Filter farms"
+      >
+        {view !== 'all' && <input type="hidden" name="view" value={view} />}
+        <AdminDirectorySearch
+          label="Search farms"
+          value={search}
+          placeholder="Farm, location or phone"
+          maxlength={150}
+        />
+      </form>
+    </div>
+    {loaded && (
+      <section aria-label="Farm directory">
+        <div class="directory-grid column-labels">
+          <span class="result-count">
+            Farm <span>({directoryCount(total, limit, offset)})</span>
+          </span>
+          <span>Contact phone</span>
+          <span>Produce</span>
+          <span>Status</span>
+          {filtered && (
+            <a class="plain" href="/admin/farms">
+              Clear filters
+            </a>
+          )}
+        </div>
+        {farms.map((farm) => {
+          const listings =
+            farm.produceCount === 1
+              ? '1 listing'
+              : `${farm.produceCount} listings`;
+          const status = farm.active ? 'Active' : 'Inactive';
+          return (
+            <details
+              class="directory-row farm-row"
+              name="edit-farm"
+              id={`farm-${farm.id}`}
+              open={farm.id === editing}
+            >
+              <summary
+                class="directory-grid"
+                aria-label={`Edit ${farm.name}, ${farm.location}`}
+                aria-description={`${farm.contactPhone || 'No phone'}, ${listings}, ${status}`}
+              >
+                <span class="identity">
+                  <strong>{farm.name}</strong>
+                  <span class="secondary">{farm.location}</span>
+                </span>
+                <span class="farm-phone">
+                  {farm.contactPhone || 'No phone'}
+                </span>
+                <span class="listings">{listings}</span>
+                <span
+                  class="state"
+                  data-state={farm.active ? 'active' : 'inactive'}
+                >
+                  {status}
+                </span>
+                <AdminEditLabel />
+              </summary>
+              <div class="editor">
+                <AdminFarmForm
+                  {farm}
+                  action={url()}
+                  draft={
+                    form?.id === farm.id &&
+                    form.expectedVersion === farm.version
+                      ? form.draft
+                      : undefined
+                  }
+                />
+              </div>
+            </details>
+          );
+        })}
+        {!farms.length && (
+          <div class="empty">
+            <strong>{filtered ? 'No matching farms.' : 'No farms yet.'}</strong>
+            <p>
+              {filtered
+                ? 'Try another search or clear the filters.'
+                : 'Choose Add farm to add your first grower or vendor.'}
+            </p>
+          </div>
+        )}
+        <AdminDirectoryPagination
+          label="Farm pages"
+          {total}
+          {page}
+          {limit}
+          {url}
+        />
+      </section>
+    )}
+  </div>
 </AdminLayout>

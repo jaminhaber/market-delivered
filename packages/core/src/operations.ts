@@ -4,6 +4,12 @@ import * as s from '@market/db';
 import { z } from 'zod';
 import { createHash, randomBytes } from 'node:crypto';
 import { checkoutReview } from './checkout.js';
+import { farmVersion } from './farm-directory.js';
+import {
+  marketVersion,
+  scheduleVersion,
+  stockVersion,
+} from './admin-records.js';
 import { getMarketCloseCache } from './market-close-cache.js';
 import { addressInput, formatAddress } from './addresses.js';
 export type Actor = {
@@ -953,13 +959,31 @@ export function operations(db: s.Database, actor: Actor) {
         return farm!;
       });
     },
-    async updateFarm(id: string, input: z.infer<typeof farmInput>) {
+    async updateFarm(
+      id: string,
+      input: z.infer<typeof farmInput>,
+      expectedVersion?: string,
+    ) {
       admin();
       return db.transaction(async (tx) => {
+        const target = s.networkWhere(tx, s.farms, eq(s.farms.id, id));
+        if (expectedVersion !== undefined) {
+          const [current] = await tx
+            .select()
+            .from(s.farms)
+            .where(target)
+            .for('update');
+          ensure(current, 'Farm not found', 'NOT_FOUND');
+          ensure(
+            farmVersion(current) === expectedVersion,
+            'This farm changed while you were editing. Review the latest details before saving again.',
+            'CONFLICT',
+          );
+        }
         const [farm] = await tx
           .update(s.farms)
           .set(input)
-          .where(s.networkWhere(tx, s.farms, eq(s.farms.id, id)))
+          .where(target)
           .returning();
         ensure(farm, 'Farm not found', 'NOT_FOUND');
         await audit(
@@ -971,7 +995,10 @@ export function operations(db: s.Database, actor: Actor) {
         return farm;
       });
     },
-    async saveSchedule(input: z.infer<typeof scheduleInput>) {
+    async saveSchedule(
+      input: z.infer<typeof scheduleInput>,
+      expectedVersion?: string | null,
+    ) {
       admin();
       const saved = await db.transaction(async (tx) => {
         const [market] = await tx
@@ -979,8 +1006,29 @@ export function operations(db: s.Database, actor: Actor) {
           .from(s.markets)
           .where(
             s.networkWhere(tx, s.markets, eq(s.markets.id, input.marketId)),
-          );
+          )
+          .for('update');
         ensure(market, 'Market not found', 'NOT_FOUND');
+        if (expectedVersion !== undefined) {
+          const [current] = await tx
+            .select()
+            .from(s.marketSchedules)
+            .where(
+              s.networkWhere(
+                tx,
+                s.marketSchedules,
+                and(
+                  eq(s.marketSchedules.marketId, input.marketId),
+                  eq(s.marketSchedules.weekday, input.weekday),
+                ),
+              ),
+            );
+          ensure(
+            (current ? scheduleVersion(current) : null) === expectedVersion,
+            'Weekly hours changed while you were editing. Review the latest hours before saving again.',
+            'CONFLICT',
+          );
+        }
         const [schedule] = await tx
           .insert(s.marketSchedules)
           .values(s.networkValues(tx, input))
@@ -1036,7 +1084,11 @@ export function operations(db: s.Database, actor: Actor) {
         return market!;
       });
     },
-    async updateMarket(id: string, input: z.infer<typeof marketInput>) {
+    async updateMarket(
+      id: string,
+      input: z.infer<typeof marketInput>,
+      expectedVersion?: string,
+    ) {
       admin();
       return db.transaction(async (tx) => {
         const [market] = await tx
@@ -1045,6 +1097,12 @@ export function operations(db: s.Database, actor: Actor) {
           .where(s.networkWhere(tx, s.markets, eq(s.markets.id, id)))
           .for('update');
         ensure(market, 'Market not found', 'NOT_FOUND');
+        ensure(
+          expectedVersion === undefined ||
+            expectedVersion === marketVersion(market),
+          'This market changed while you were editing. Review the latest details before saving again.',
+          'CONFLICT',
+        );
         if (market.timezone !== input.timezone) {
           const [run] = await tx
             .select({ id: s.marketRuns.id })
@@ -1139,7 +1197,11 @@ export function operations(db: s.Database, actor: Actor) {
       await getMarketCloseCache()?.invalidate();
       return saved;
     },
-    async updateProduce(id: string, input: z.infer<typeof produceInput>) {
+    async updateProduce(
+      id: string,
+      input: z.infer<typeof produceInput>,
+      expectedUpdatedAt?: string,
+    ) {
       admin();
       return db.transaction(async (tx) => {
         const [item] = await tx
@@ -1148,6 +1210,12 @@ export function operations(db: s.Database, actor: Actor) {
           .where(s.networkWhere(tx, s.produce, eq(s.produce.id, id)))
           .for('update');
         ensure(item, 'Produce not found', 'NOT_FOUND');
+        ensure(
+          !expectedUpdatedAt ||
+            +item.updatedAt === Date.parse(expectedUpdatedAt),
+          'This listing changed while you were editing. Review the latest details before saving again.',
+          'CONFLICT',
+        );
         if (item.unit !== input.unit) {
           const [stock] = await tx
             .select({ id: s.inventory.id })
@@ -1207,6 +1275,7 @@ export function operations(db: s.Database, actor: Actor) {
         const [updated] = await tx
           .update(s.produce)
           .set({
+            updatedAt: await nextRecordVersion(tx, [item.updatedAt]),
             name: input.name,
             description: input.description,
             category: input.category,
@@ -1254,7 +1323,10 @@ export function operations(db: s.Database, actor: Actor) {
       await getMarketCloseCache()?.invalidate();
       return saved;
     },
-    async saveInventory(input: z.infer<typeof inventoryInput>) {
+    async saveInventory(
+      input: z.infer<typeof inventoryInput>,
+      expectedVersion?: string | null,
+    ) {
       admin();
       return db.transaction(async (tx) => {
         // Lock the schedule before any runs, serializing repeats with each
@@ -1304,6 +1376,12 @@ export function operations(db: s.Database, actor: Actor) {
               ),
             ),
           );
+        ensure(
+          expectedVersion === undefined ||
+            (existing ? stockVersion(existing) : null) === expectedVersion,
+          'This inventory changed while you were editing. Review the latest stock before saving again.',
+          'CONFLICT',
+        );
         ensure(
           !existing || input.quantity >= existing.reservedQuantity,
           'Quantity cannot be below existing reservations',
@@ -1381,10 +1459,20 @@ export function operations(db: s.Database, actor: Actor) {
       orderId: string;
       driverId: string | null;
       handoff?: boolean;
+      expectedDriverId?: string | null;
+      expectedStatus?: typeof s.orders.$inferSelect.status;
     }) {
       admin();
       return db.transaction(async (tx) => {
         const { order, run } = await lockOrder(tx, input.orderId);
+        ensure(
+          (input.expectedDriverId === undefined ||
+            order.driverId === input.expectedDriverId) &&
+            (input.expectedStatus === undefined ||
+              order.status === input.expectedStatus),
+          'This order changed while you were editing. Check the current driver and status before assigning again.',
+          'CONFLICT',
+        );
         if (input.handoff) {
           await driverCheck(tx, actor);
           ensure(

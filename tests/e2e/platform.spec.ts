@@ -1182,7 +1182,7 @@ test('Silverstreak invitation, delivery details, order placement, cancellation, 
     .where(membership);
   await page.goto(silverOrigin + '/admin/orders');
   const adminOrder = page
-    .locator('.admin-record')
+    .locator('.order-row')
     .filter({ hasText: cancelledOrder!.id.slice(0, 8) });
   await expect(adminOrder).toHaveCount(0);
   await page.getByLabel('Show cancelled orders').check();
@@ -1923,15 +1923,18 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
       },
     });
     expect(forgedFarm.status()).toBe(403);
-    await page.getByText('Add a farm', { exact: true }).click();
+    await page.getByRole('link', { name: 'Add farm', exact: true }).click();
     const addFarm = page.getByRole('form', { name: 'Add farm', exact: true });
     await addFarm.getByLabel('Farm name', { exact: true }).fill('UI grower');
     await addFarm.getByLabel('Location', { exact: true }).fill('Ojai');
     await addFarm
       .getByRole('button', { name: 'Add farm', exact: true })
       .click();
-    await expect(page.getByRole('status')).toHaveText('Changes saved.');
-    await page.getByText('UI grower · Ojai', { exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('UI grower saved.');
+    const grower = page
+      .locator('.farm-row summary')
+      .filter({ hasText: 'UI grower' });
+    await expect(grower).toContainText('Ojai');
     const editFarm = page.getByRole('form', {
       name: 'Edit UI grower',
       exact: true,
@@ -1940,9 +1943,7 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     await editFarm
       .getByRole('button', { name: 'Save farm', exact: true })
       .click();
-    await expect(
-      page.getByText('UI grower · Ojai Valley', { exact: true }),
-    ).toBeVisible();
+    await expect(grower).toContainText('Ojai Valley');
     const emptyFarm = await operations(
       networkDatabase(db, silverId, owner.id),
       {
@@ -1973,22 +1974,19 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     await addProduce
       .getByRole('button', { name: 'Add produce', exact: true })
       .click();
-    await expect(
-      page.getByText('UI carrots · UI grower · Vegetables', { exact: true }),
-    ).toBeVisible();
-    const farmFilter = page.getByRole('form', {
-      name: 'Filter produce',
-      exact: true,
-    });
+    const carrots = page
+      .locator('.produce-row')
+      .filter({ hasText: 'UI carrots' });
+    await expect(carrots.locator('summary')).toContainText('UI grower');
+    await expect(carrots.locator('summary')).toContainText('Vegetables');
+    const farmFilter = page.getByRole('search', { name: 'Filter produce' });
     await farmFilter
       .getByLabel('Filter by farm')
       .selectOption({ label: 'UI grower' });
+    await expect(page).toHaveURL(/farmId=[a-f0-9-]+/);
     const selectedFarmId = await farmFilter
       .getByLabel('Filter by farm')
       .inputValue();
-    await farmFilter
-      .getByRole('button', { name: 'Filter produce', exact: true })
-      .click();
     expect(new URL(page.url()).searchParams.get('farmId')).toBe(selectedFarmId);
     await page.reload();
     await expect(farmFilter.getByLabel('Filter by farm')).toHaveValue(
@@ -2025,23 +2023,18 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     );
     expect(invalidFarm.status()).toBe(400);
     await farmFilter.getByLabel('Filter by farm').selectOption(emptyFarm.id);
-    await farmFilter
-      .getByRole('button', { name: 'Filter produce', exact: true })
-      .click();
     await expect(
       page.getByText('No produce for this farm.', { exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByText('UI carrots · UI grower · Vegetables', { exact: true }),
-    ).toHaveCount(0);
-    await page.getByRole('link', { name: 'Clear filter', exact: true }).click();
-    await expect(page).toHaveURL(silverOrigin + '/admin/produce');
-    await expect(
-      page.getByText('UI carrots · UI grower · Vegetables', { exact: true }),
-    ).toBeVisible();
+    await expect(carrots).toHaveCount(0);
     await page
-      .getByText('UI carrots · UI grower · Vegetables', { exact: true })
+      .getByRole('link', { name: 'Clear filters', exact: true })
       .click();
+    await expect(page).toHaveURL(silverOrigin + '/admin/produce');
+    await farmFilter.getByRole('searchbox').fill('UI carrots');
+    await farmFilter.getByRole('button', { name: 'Search' }).click();
+    await expect(carrots.locator('summary')).toBeVisible();
+    await carrots.locator('summary').click();
     const imageEditor = page.getByRole('form', {
       name: 'Image for UI carrots',
       exact: true,
@@ -2054,6 +2047,7 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
         'base64',
       ),
     });
+    await expect(imageEditor.getByRole('img')).toHaveAttribute('src', /^blob:/);
     await imageEditor
       .getByRole('button', { name: 'Save image', exact: true })
       .click();
@@ -2062,6 +2056,14 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     );
     const assetId = randomUUID();
     const uploadId = randomUUID();
+    await page.route(
+      `https://imagedelivery.net/test/${uploadId}/thumbnail`,
+      (route) =>
+        route.fulfill({
+          contentType: 'image/png',
+          path: 'apps/silverstreak/public/favicon.png',
+        }),
+    );
     await page.route('**/trpc/assets.createUpload?*', (route) =>
       route.fulfill({
         json: [
@@ -2120,11 +2122,16 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     await expect(
       imageEditor.getByRole('button', { name: 'Remove image' }),
     ).toBeVisible();
+    await expect(carrots.locator('[data-thumbnail]')).toHaveAttribute(
+      'src',
+      `https://imagedelivery.net/test/${uploadId}/thumbnail`,
+    );
+    const listingId = await imageEditor.getAttribute('data-produce-id');
     await page.unroute('**/trpc/assets.createUpload?*');
     await page.unroute('**/trpc/assets.register?*');
     await page.unroute('https://upload.imagedelivery.net/**');
     await tabs.getByRole('link', { name: 'Markets', exact: true }).click();
-    await page.getByText('Add a market', { exact: true }).click();
+    await page.getByRole('link', { name: 'Add market', exact: true }).click();
     const addMarket = page.getByRole('form', {
       name: 'Add market',
       exact: true,
@@ -2138,18 +2145,45 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     await addMarket
       .getByRole('button', { name: 'Add market', exact: true })
       .click();
-    await page.getByText('Add or update weekly hours', { exact: true }).click();
-    const hours = page.getByRole('form', {
-      name: 'Weekly market hours',
-      exact: true,
+    const marketRow = page
+      .locator('.market-row')
+      .filter({ hasText: 'Admin UI market' });
+    await expect(marketRow.locator('summary').first()).toContainText(
+      'No hours set',
+    );
+    await marketRow.getByText('Add weekly hours', { exact: true }).click();
+    const hours = marketRow.getByRole('form', {
+      name: 'Add weekly hours for Admin UI market',
     });
-    await hours
-      .getByLabel('Market', { exact: true })
-      .selectOption({ label: 'Admin UI market' });
-    await hours
-      .getByRole('button', { name: 'Save weekly hours', exact: true })
-      .click();
-    await expect(page.getByRole('status')).toHaveText('Changes saved.');
+    await hours.getByLabel('Weekday').selectOption('0');
+    await hours.getByLabel('Delivery starts after opening').fill('15');
+    await hours.getByLabel('Delivery fee').fill('4.25');
+    await hours.getByRole('button', { name: 'Save weekly hours' }).click();
+    await expect(page.getByRole('status')).toContainText('Weekly hours saved.');
+    const savedHours = marketRow.getByRole('form', {
+      name: 'Sunday hours for Admin UI market',
+    });
+    await expect(savedHours.getByLabel('Delivery fee')).toHaveValue('4.25');
+    await expect(
+      savedHours.getByLabel('Delivery starts after opening'),
+    ).toHaveValue('15');
+    await expect(marketRow.getByLabel('Time zone')).toHaveAttribute(
+      'readonly',
+      '',
+    );
+    await expect(
+      marketRow.getByRole('link', { name: 'Inventory' }).first(),
+    ).toBeVisible();
+    await savedHours.getByLabel('Closes').fill('08:00');
+    await savedHours.getByRole('button', { name: 'Save weekly hours' }).click();
+    await expect(page.getByRole('alert')).toContainText(
+      'closing time after opening',
+    );
+    await expect(savedHours.getByLabel('Closes')).toHaveValue('08:00');
+    await savedHours.getByLabel('Closes').fill('13:30');
+    await savedHours.getByRole('button', { name: 'Save weekly hours' }).click();
+    await expect(page.getByRole('status')).toContainText('Weekly hours saved.');
+    await expect(savedHours.getByLabel('Closes')).toHaveValue('13:30');
     await tabs.getByRole('link', { name: 'Inventory', exact: true }).click();
     const runOption = await page
       .locator('select[name="run"] option')
@@ -2159,17 +2193,15 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     await page
       .getByLabel('Market date', { exact: true })
       .selectOption(runOption!);
-    await page
-      .getByRole('button', { name: 'View inventory', exact: true })
-      .click();
-    await page.getByText('Add an item to this date', { exact: true }).click();
+    await expect(page).toHaveURL(new RegExp('run=' + runOption));
+    await page.getByRole('link', { name: 'Add item', exact: true }).click();
     const inventory = page.getByRole('form', {
       name: 'Add inventory',
       exact: true,
     });
     await inventory
       .getByLabel('Produce', { exact: true })
-      .selectOption({ label: 'UI carrots · UI grower' });
+      .selectOption({ label: 'UI carrots · UI grower · lb' });
     await inventory
       .getByLabel('Price per sale unit ($)', { exact: true })
       .fill('3.50');
@@ -2177,8 +2209,27 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     await inventory
       .getByRole('button', { name: 'Add inventory', exact: true })
       .click();
+    const stockRow = page
+      .locator('.stock-row')
+      .filter({ hasText: 'UI carrots' });
+    await expect(stockRow.locator('summary')).toContainText('$3.50 / lb');
+    await expect(stockRow.locator('.summary-number')).toHaveText('10');
+    await page.goto(silverOrigin + '/admin/produce?item=' + listingId);
+    const editor = carrots.getByRole('form', { name: 'Edit UI carrots' });
+    await expect(editor.getByLabel('Farm', { exact: true })).toBeDisabled();
+    await expect(editor.getByLabel('Sale unit')).toBeDisabled();
+    await editor.getByLabel('Description').fill('Picked this morning');
+    await editor.getByRole('button', { name: 'Save produce' }).click();
+    await expect(carrots.locator('summary')).toContainText(
+      'Picked this morning',
+    );
+    await editor.getByRole('link', { name: 'Inventory' }).click();
+    await page
+      .getByLabel('Market date', { exact: true })
+      .selectOption(runOption!);
+    await expect(page).toHaveURL(new RegExp('run=' + runOption));
     await expect(
-      page.getByText('UI carrots · $3.50 / lb · 10 available', { exact: true }),
+      page.getByRole('form', { name: 'Inventory for UI carrots' }),
     ).toBeVisible();
     await db
       .insert(networkMemberships)
@@ -2232,18 +2283,14 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     await page
       .getByRole('button', { name: 'Run scheduling job', exact: true })
       .click();
-    await expect(page.getByRole('status')).toHaveText('Changes saved.');
+    await expect(page.getByRole('status')).toContainText('Scheduling');
     const historyRows = page
-      .getByRole('table', { name: 'Job runs', exact: true })
-      .locator('tbody tr');
+      .getByRole('region', { name: 'Job history' })
+      .locator('.job-row');
     const usefulCount = await historyRows.count();
     expect(usefulCount).toBeGreaterThan(0);
-    await expect(
-      page.getByRole('columnheader', {
-        name: 'Impacted entities',
-        exact: true,
-      }),
-    ).toBeVisible();
+    await historyRows.first().locator('summary').click();
+    await expect(historyRows.first().getByText('Dates created')).toBeVisible();
     await db.insert(backgroundJobRuns).values({
       networkId: silverId,
       name: 'Legacy empty job',
@@ -2253,7 +2300,9 @@ test('Silverstreak administrators manage business pages and OAuth setup', async 
     });
     await page.getByLabel('Include empty runs').check();
     await expect.poll(() => historyRows.count()).toBeGreaterThan(usefulCount);
-    await expect(historyRows.first().locator('td').nth(2)).toHaveText('0');
+    await expect(historyRows.first().locator('summary')).toContainText(
+      '0 changes',
+    );
     await page.getByLabel('Include empty runs').uncheck();
     await expect(historyRows).toHaveCount(usefulCount);
     await tabs.getByRole('link', { name: 'MCP setup', exact: true }).click();
@@ -3454,6 +3503,16 @@ test('image assets register only completed uploads and isolate produce associati
     expect(
       (await caller.produce.list({ search: 'Image carrots' }))[0]!.image?.id,
     ).toBe(first.id);
+    await expect(nonAdmin.admin.produce({})).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(await foreign.admin.produce({ id: item.id })).toEqual([]);
+    expect(
+      await caller.admin.produce({ id: item.id, missingImage: true }),
+    ).toEqual([]);
+    expect((await caller.admin.produce({ id: item.id }))[0]?.image?.id).toBe(
+      first.id,
+    );
     expect(await foreign.assets.list({ produceId: item.id })).toEqual([]);
     await expect(
       foreign.assets.update({ id: first.id, altText: 'Wrong network' }),
@@ -3500,4 +3559,501 @@ test('image assets register only completed uploads and isolate produce associati
     await db.delete(produce).where(eq(produce.id, item.id));
     await db.delete(farms).where(eq(farms.id, farm.id));
   }
+});
+
+async function signUpCatalogManager(request: APIRequestContext) {
+  const email = `catalog-${randomUUID()}@example.test`;
+  const signup = await request.post(silverOrigin + '/api/auth/sign-up/email', {
+    headers: {
+      Origin: silverOrigin,
+      'x-invite-token': await invitation(email, silverId, 'network_admin'),
+    },
+    data: { name: 'Catalog Manager', email, password },
+  });
+  expect(signup.status(), await signup.text()).toBe(200);
+  return (await signup.json()).user;
+}
+
+test('Silverstreak produce catalog finds later pages, protects edits and duplicates listing details only', async ({
+  page,
+}) => {
+  const person = await signUpCatalogManager(page.request);
+  const ops = operations(networkDatabase(db, silverId, person.id), {
+    ...person,
+    admin: true,
+    member: true,
+    networkAdmin: true,
+  });
+  const name = 'Farm ' + randomUUID().slice(0, 8);
+  const farm = await ops.createFarm({
+    name,
+    location: 'Ojai',
+    active: true,
+    contactPhone: '',
+    notes: '',
+  });
+  const rows = await db
+    .insert(produce)
+    .values(
+      Array.from({ length: 101 }, (_, index) => ({
+        name: `Zucchini ${String(index).padStart(3, '0')}`,
+        networkId: silverId,
+        farmId: farm.id,
+        category: 'Vegetables' as const,
+        unit: 'basket' as const,
+        description: 'Fresh from Ojai',
+        priceCents: 0,
+      })),
+    )
+    .returning();
+  const target = rows[100]!;
+  await db.insert(assets).values({
+    networkId: silverId,
+    cloudflareImageId: randomUUID(),
+    filename: 'produce.png',
+    createdBy: person.id,
+    metadata: { produce_id: target.id },
+  });
+  const market = await ops.createMarket({
+    name,
+    address: '100 Market Lane',
+    timezone: 'America/Los_Angeles',
+  });
+  const inHours = (hours: number) =>
+    new Date(Date.now() + hours * 3600000).toISOString();
+  const run = await ops.scheduleRun({
+    marketId: market.id,
+    cutoffAt: inHours(24),
+    startsAt: inHours(26),
+    endsAt: inHours(32),
+    deliveryStartAt: inHours(30),
+    deliveryEndAt: inHours(33),
+    deliveryFeeCents: 100,
+  });
+  const path = silverOrigin + '/admin/produce';
+  await page.goto(path + '?farmId=' + farm.id);
+  const list = page.getByRole('region', { name: 'Produce listings' });
+  await expect(list).toContainText('1–25 of 101');
+  await list.getByRole('link', { name: 'Next' }).click();
+  await expect(list).toContainText('26–50 of 101');
+  await page.getByRole('link', { name: 'Missing images' }).click();
+  await expect(list).toContainText('1–25 of 100');
+  const search = page.getByRole('searchbox');
+  await search.fill(target.name.toUpperCase());
+  await search.press('Enter');
+  await expect(list).toContainText('No matching produce');
+  await page.getByRole('link', { name: 'Vegetables' }).click();
+  await expect(list).toContainText(target.name);
+  const row = list.locator('.produce-row');
+  await row.locator('summary').click();
+  const editor = row.getByRole('form', { name: 'Edit ' + target.name });
+  await page.setViewportSize({ width: 320, height: 740 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+  await editor.getByRole('link', { name: 'Inventory' }).click();
+  await page.getByLabel('Market date', { exact: true }).selectOption(run.id);
+  await expect(page).toHaveURL(new RegExp('run=' + run.id));
+  await expect(page.getByLabel('Produce', { exact: true })).toHaveValue(
+    target.id,
+  );
+  await ops.saveInventory({
+    runId: run.id,
+    produceId: target.id,
+    active: true,
+    quantity: 12,
+    priceCents: 300,
+    repeat: false,
+  });
+  await page.goto(path + '?item=' + target.id);
+  await expect(editor.getByLabel('Sale unit')).toBeDisabled();
+  await editor.getByRole('button', { name: 'Duplicate' }).click();
+  const create = page.getByRole('form', { name: 'Add produce' });
+  await expect(create.getByLabel('Farm', { exact: true })).toHaveValue(farm.id);
+  await expect(create.getByLabel('Description')).toHaveValue(
+    target.description,
+  );
+  await expect(create.getByLabel('Sale unit')).toHaveValue('basket');
+  await create.getByLabel('Sale unit').selectOption('each');
+  await create.getByLabel('Produce name').fill('New zucchini');
+  await create.getByRole('button', { name: 'Add produce' }).click();
+  await page.getByRole('link', { name: 'View listing' }).click();
+  const copy = list.getByRole('form', { name: 'Edit New zucchini' });
+  await expect(copy.getByLabel('Sale unit')).toBeEnabled();
+  await expect(copy.getByLabel('Sale unit')).toHaveValue('each');
+  const newId = await copy.locator('input[name=id]').inputValue();
+  const caller = appRouter.createCaller({
+    db,
+    network: await resolveNetwork(db, silverId),
+    actor: { ...person, admin: true, member: true, networkAdmin: true },
+  });
+  expect(
+    await caller.admin.produce({ id: newId, missingImage: true }),
+  ).toMatchObject([{ hasInventory: false }]);
+  const next = {
+    id: newId,
+    name: 'New zucchini',
+    farmId: farm.id,
+    unit: 'each' as const,
+    category: 'Vegetables' as const,
+    description: 'Newer edit',
+  };
+  await caller.admin.updateProduce(next);
+  await copy.getByLabel('Description').fill('Stale edit');
+  await copy.getByRole('button', { name: 'Save produce' }).click();
+  await expect(page.getByRole('alert')).toContainText(
+    'changed while you were editing',
+  );
+  await expect(copy.getByLabel('Description')).toHaveValue('Newer edit');
+  await copy.getByLabel('Produce name').fill('   ');
+  await copy.getByLabel('Description').fill('Unsaved description');
+  await copy.getByRole('button', { name: 'Save produce' }).click();
+  await expect(page.getByRole('alert')).toContainText('Enter a produce name');
+  await expect(copy.getByLabel('Description')).toHaveValue(
+    'Unsaved description',
+  );
+});
+
+test('Silverstreak farm directory scopes search, links listings and protects status and contact edits', async ({
+  page,
+}) => {
+  const person = await signUpCatalogManager(page.request);
+  const actor = { ...person, admin: true, member: true, networkAdmin: true };
+  const network = await resolveNetwork(db, silverId);
+  const caller = appRouter.createCaller({ db, network, actor });
+  const foreign = appRouter.createCaller({
+    db,
+    network: await resolveNetwork(db, partnerId),
+    actor,
+  });
+  const nonAdmin = appRouter.createCaller({
+    db,
+    network,
+    actor: { ...actor, networkAdmin: false, admin: false },
+  });
+  await expect(nonAdmin.admin.farms({})).rejects.toMatchObject({
+    code: 'FORBIDDEN',
+  });
+
+  const location = 'Valley ' + randomUUID().slice(0, 8);
+  await db.insert(farms).values(
+    Array.from({ length: 25 }, (_, index) => ({
+      networkId: silverId,
+      name: 'Farm ' + index,
+      location,
+    })),
+  );
+  const farm = await caller.admin.createFarm({
+    name: 'Zinnia %_ Orchard',
+    location,
+    active: true,
+    contactPhone: '(805) 555-0127',
+    notes: 'Meet at the gate.',
+  });
+  const item = await caller.admin.createProduce({
+    name: 'Zinnia lemons',
+    category: 'Fruit',
+    unit: 'each',
+    farmId: farm.id,
+    description: '',
+  });
+  expect(await foreign.admin.farms({ id: farm.id })).toEqual([]);
+  expect(await caller.admin.farms({ search: '%_' })).toMatchObject([
+    { id: farm.id, produceCount: 1 },
+  ]);
+  const path = silverOrigin + '/admin/farms';
+  await page.goto(path);
+  const list = page.getByRole('region', { name: 'Farm directory' });
+  const views = page.getByRole('navigation', { name: 'Farm views' });
+  const search = page.getByRole('searchbox', { name: 'Search farms' });
+  await search.fill(location.toUpperCase());
+  await search.press('Enter');
+  await expect(list).toContainText('1–25 of 26');
+  await list.getByRole('link', { name: 'Next' }).click();
+  await expect(list).toContainText('26–26 of 26');
+  const row = list.locator('.farm-row').filter({ hasText: farm.name });
+  await expect(row.locator('summary')).toContainText('1 listing');
+  await views.getByRole('link', { name: 'No produce' }).click();
+  await expect(row).toHaveCount(0);
+  await expect(list.locator('.farm-row')).toHaveCount(25);
+  await views.getByRole('link', { name: 'Missing phone' }).click();
+  await expect(list.locator('.farm-row')).toHaveCount(25);
+  await search.fill('8055550127');
+  await search.press('Enter');
+  await expect(list).toContainText('No matching farms.');
+  await views.getByRole('link', { name: 'Active', exact: true }).click();
+  await expect(row).toBeVisible();
+  await row.locator('summary').press('Enter');
+  const edit = row.getByRole('form', { name: 'Edit ' + farm.name });
+  await expect(edit.getByLabel('Notes')).toHaveValue(farm.notes);
+  await expect(row.getByRole('link', { name: /Call/ })).toHaveAttribute(
+    'href',
+    'tel:8055550127',
+  );
+  const activeUrl = page.url();
+  await row.getByRole('link', { name: 'Add produce' }).click();
+  await expect(
+    page
+      .getByRole('form', { name: 'Add produce' })
+      .getByLabel('Farm', { exact: true }),
+  ).toHaveValue(farm.id);
+  await page.goto(activeUrl);
+  await row.locator('summary').click();
+  await page.setViewportSize({ width: 320, height: 740 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+
+  const status = edit.getByLabel('Farm status');
+  const save = edit.getByRole('button', { name: 'Save farm' });
+  await status.selectOption('inactive');
+  await expect(edit).toContainText('hidden from shoppers');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await save.click();
+  await expect(edit).not.toHaveAttribute('aria-busy', 'true');
+  expect((await caller.admin.farms({ id: farm.id }))[0]?.active).toBe(true);
+  page.once('dialog', (dialog) => dialog.accept());
+  await save.click();
+  await expect(page.getByRole('status')).toContainText(
+    'saved outside this view',
+  );
+  await page.getByRole('link', { name: 'View farm' }).click();
+  await expect(status).toHaveValue('inactive');
+  await expect(row.getByRole('link', { name: 'Add produce' })).toHaveCount(0);
+  await row.getByRole('link', { name: 'View 1 listing' }).click();
+  const listing = page.locator('#listing-' + item.id);
+  await expect(listing.locator('summary')).toContainText('Inactive farm');
+  await listing.locator('summary').click();
+  await listing.getByRole('link', { name: 'reactivate this farm' }).click();
+  await status.selectOption('active');
+  page.once('dialog', (dialog) => dialog.accept());
+  await save.click();
+  await expect(page.getByRole('status')).toContainText(farm.name + ' saved.');
+
+  await edit.getByLabel('Location').fill('   ');
+  await edit.getByLabel('Notes').fill('Draft directions');
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText('Enter a location');
+  await expect(edit.getByLabel('Notes')).toHaveValue('Draft directions');
+  await caller.admin.updateFarm({
+    id: farm.id,
+    name: farm.name,
+    location,
+    contactPhone: farm.contactPhone,
+    active: true,
+    notes: 'New directions',
+  });
+  await edit.getByLabel('Location').fill('Updated location');
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText(
+    'changed while you were editing',
+  );
+  await expect(edit.getByLabel('Notes')).toHaveValue('New directions');
+  await expect(edit.getByLabel('Location')).toHaveValue(location);
+  await edit.getByLabel('Location').fill('Discard this change');
+  await edit.getByRole('button', { name: 'Cancel' }).click();
+  await expect(row.locator('summary')).toBeFocused();
+  await row.locator('summary').click();
+  await expect(edit.getByLabel('Location')).toHaveValue(location);
+});
+
+test('Silverstreak operations links a market date to orders and protects driver, hours and stock edits', async ({
+  page,
+}) => {
+  const person = await signUpCatalogManager(page.request);
+  const actor = { ...person, member: true, networkAdmin: true, admin: true };
+  const network = await resolveNetwork(db, silverId);
+  const { admin: api } = appRouter.createCaller({ db, network, actor });
+  const foreign = appRouter.createCaller({
+    db,
+    network: await resolveNetwork(db, partnerId),
+    actor,
+  }).admin;
+  const nonAdmin = appRouter.createCaller({
+    db,
+    network,
+    actor: { ...actor, networkAdmin: false, admin: false },
+  }).admin;
+  const name = 'Sunday ' + randomUUID().slice(0, 8);
+  const market = await api.createMarket({
+    name,
+    address: '125 Main Street',
+    timezone: 'America/Los_Angeles',
+  });
+  const schedule = {
+    marketId: market.id,
+    weekday: 0,
+    opensMinute: 540,
+    closesMinute: 780,
+    active: false,
+    expectedVersion: null,
+  };
+  await api.saveSchedule(schedule);
+  await expect(api.saveSchedule(schedule)).rejects.toMatchObject({
+    code: 'CONFLICT',
+  });
+  const when = (hours: number) =>
+    new Date(Date.now() + hours * 3600000).toISOString();
+  const run = await api.scheduleRun({
+    marketId: market.id,
+    cutoffAt: when(12),
+    startsAt: when(24),
+    endsAt: when(28),
+    deliveryStartAt: when(25),
+    deliveryEndAt: when(29),
+    deliveryFeeCents: 300,
+  });
+  const farm = await api.createFarm({
+    name: 'Sunday orchard',
+    location: 'Ojai',
+  });
+  const products = await db
+    .insert(produce)
+    .values(
+      Array.from({ length: 26 }, (_, i) => ({
+        networkId: silverId,
+        farmId: farm.id,
+        name: 'Citrus ' + String(i).padStart(2, '0'),
+        category: 'Fruit' as const,
+        unit: 'lb' as const,
+        priceCents: 0,
+        description: '',
+      })),
+    )
+    .returning();
+  const stock = {
+    runId: run.id,
+    active: true,
+    repeat: false,
+    quantity: 12,
+    priceCents: 250,
+  };
+  for (const item of products)
+    await api.saveInventory({ ...stock, produceId: item.id });
+  const target = products[25]!;
+  await expect(nonAdmin.inventoryCatalog()).rejects.toMatchObject({
+    code: 'FORBIDDEN',
+  });
+  await expect(nonAdmin.marketDates()).rejects.toMatchObject({
+    code: 'FORBIDDEN',
+  });
+  expect(
+    (await foreign.inventoryCatalog()).some((row) => row.id === target.id),
+  ).toBe(false);
+  expect((await foreign.marketDates()).some((row) => row.id === run.id)).toBe(
+    false,
+  );
+
+  await page.goto(
+    silverOrigin + '/admin/markets?q=' + encodeURIComponent(name),
+  );
+  const marketRow = page.locator('.market-row');
+  await marketRow.locator('summary').first().click();
+  const details = marketRow.getByRole('form', { name: 'Edit ' + name });
+  const version = await details.locator('[name=expectedVersion]').inputValue();
+  await details.getByLabel('Market address').fill('315 Main Street');
+  await details.getByRole('button', { name: 'Save market' }).click();
+  await expect(marketRow.locator('summary').first()).toContainText(
+    '315 Main Street',
+  );
+  await expect(
+    api.updateMarket({ ...market, expectedVersion: version }),
+  ).rejects.toMatchObject({ code: 'CONFLICT' });
+  await marketRow.getByRole('link', { name: 'Inventory', exact: true }).click();
+  await expect(page.getByLabel('Market date', { exact: true })).toHaveValue(
+    run.id,
+  );
+  await expect(page.getByRole('region', { name: 'Inventory' })).toContainText(
+    '1–25 of 26',
+  );
+  await page.goto(
+    silverOrigin + '/admin/inventory?run=' + run.id + '&produceId=' + target.id,
+  );
+  const entry = page.getByRole('form', {
+    name: 'Inventory for ' + target.name,
+  });
+  await expect(entry).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Inventory' })).toContainText(
+    '26–26 of 26',
+  );
+  await api.saveInventory({ ...stock, produceId: target.id, quantity: 5 });
+  await entry.getByLabel('Total quantity').fill('8');
+  await entry.getByRole('button', { name: 'Save inventory' }).click();
+  await expect(page.getByRole('alert')).toContainText('inventory changed');
+  await expect(entry.getByLabel('Total quantity')).toHaveValue('5');
+  await entry.getByLabel('Total quantity').fill('0');
+  await entry.getByRole('button', { name: 'Save inventory' }).click();
+  await expect(page.getByRole('status')).toContainText('inventory saved');
+  await page.getByRole('link', { name: 'Sold out' }).click();
+  await expect(page.locator('.stock-row')).toHaveCount(1);
+  await page.locator('.stock-row summary').click();
+
+  await db
+    .insert(customerProfiles)
+    .values({ networkId: silverId, userId: person.id })
+    .onConflictDoNothing();
+  await db.insert(driverProfiles).values({
+    networkId: silverId,
+    userId: person.id,
+    phone: '8055550115',
+    status: 'approved',
+    vehicle: 'Van',
+  });
+  const [order] = await db
+    .insert(orders)
+    .values({
+      networkId: silverId,
+      customerId: person.id,
+      runId: run.id,
+      requestId: randomUUID(),
+      customerName: 'Order tester',
+      phone: '(805) 555-0197',
+      address: '8 Main St',
+      deliveryNotes: 'Side door',
+      deliveryFeeCents: 300,
+      estimatedTotalCents: 750,
+    })
+    .returning();
+  await page.getByRole('link', { name: 'Orders for this date' }).click();
+  await expect(page.getByLabel('Market date')).toHaveValue(run.id);
+  const search = page.getByRole('searchbox');
+  await search.fill('8055550197');
+  await search.press('Enter');
+  const row = page.locator('.order-row');
+  await expect(row.locator('summary.directory-grid')).toContainText(
+    'Order tester',
+  );
+  await row.locator('summary.directory-grid').press('Enter');
+  await expect(row).toContainText('Side door');
+  const driver = row.getByLabel('Driver', { exact: true });
+  const save = row.getByRole('button', { name: 'Save assignment' });
+  await driver.selectOption(person.id);
+  await api.assignDriver({ orderId: order!.id, driverId: person.id });
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText('order changed');
+  await expect(driver).toHaveValue(person.id);
+  await driver.selectOption('');
+  await save.click();
+  await expect(row.locator('summary.directory-grid')).toContainText(
+    'Unassigned',
+  );
+  await search.fill('#' + order!.id.slice(0, 8));
+  await search.press('Enter');
+  await page.getByRole('link', { name: 'Unassigned' }).click();
+  await row.locator('summary.directory-grid').click();
+  await driver.selectOption(person.id);
+  await save.click();
+  await expect(page.getByRole('status')).toContainText('Assignment saved');
+  await expect(row).toHaveCount(0);
+  await page.getByRole('link', { name: 'View order' }).click();
+  await expect(row.locator('summary.directory-grid')).toContainText('Claimed');
+  await expect(row.locator('summary.directory-grid')).toContainText(
+    person.name,
+  );
+  expect(await foreign.orders({ search: order!.id })).toEqual([]);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await row.locator('summary.directory-grid').click();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
 });

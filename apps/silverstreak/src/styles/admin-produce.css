@@ -1,0 +1,227 @@
+.admin-directory.produce-directory {
+  .toolbar [role='search'] {
+    display: grid;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+    select {
+      width: 100%;
+      text-overflow: ellipsis;
+    }
+  }
+  .directory-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) 1fr 0.65fr 100px;
+  }
+  .product {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+  .identity,
+  .image-picker > div {
+    min-width: 0;
+  }
+  .description {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .product-meta {
+    display: contents;
+  }
+  .grower {
+    display: grid;
+    gap: 2px;
+  }
+  .thumbnail,
+  .image-frame {
+    display: grid;
+    place-items: center;
+    flex: none;
+    color: var(--muted);
+    background: var(--wash);
+    border: 1px dashed var(--rule);
+    border-radius: 6px;
+    overflow: hidden;
+    font-size: 14px;
+    &:has(img:not([hidden])) {
+      border-style: solid;
+      > :not(img) {
+        display: none;
+      }
+    }
+    img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+  }
+  .thumbnail {
+    width: 50px;
+    height: 50px;
+  }
+  .image-frame {
+    width: 96px;
+    height: 96px;
+  }
+  .editor {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .listing-form,
+  .produce-image-form {
+    display: grid;
+    gap: 16px;
+    align-content: start;
+    h2 {
+      font-size: 18px;
+      margin: 0;
+    }
+    p {
+      margin: 0;
+    }
+    p a {
+      font-weight: 600;
+      color: var(--leaf);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    :disabled {
+      background-color: rgb(75 44 30 / 5%);
+      cursor: not-allowed;
+    }
+    .actions {
+      row-gap: 0;
+    }
+  }
+  fieldset {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+  .lock-note,
+  .listing-description {
+    grid-column: 1 / -1;
+  }
+  textarea {
+    resize: vertical;
+  }
+  .produce-image-form {
+    border-left: 1px solid var(--rule);
+    padding-left: 24px;
+    .primary {
+      border: 1px solid var(--leaf);
+      background: transparent;
+      color: var(--leaf);
+    }
+    .primary:hover {
+      background: var(--leaf);
+      color: white;
+    }
+    [data-image-status]:empty {
+      display: none;
+    }
+  }
+  .image-picker {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 14px;
+    p {
+      margin-top: 4px;
+      font-size: 14px;
+    }
+    input {
+      padding: 0;
+      border: none;
+      font-size: 14px;
+      background: transparent;
+      min-height: 40px;
+    }
+    ::file-selector-button {
+      font: inherit;
+      font-weight: 600;
+      color: var(--leaf);
+      cursor: pointer;
+      background: var(--wash);
+      padding: 9px;
+      border-radius: 6px;
+      border: 1px solid var(--control);
+      margin-right: 8px;
+    }
+  }
+  .produce-row {
+    scroll-margin-top: 12px;
+  }
+  @media (max-width: 1000px) {
+    .toolbar [role='search'] {
+      max-width: none;
+    }
+    .editor {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .produce-image-form {
+      border: 0;
+      border-top: 1px solid var(--rule);
+      padding: 18px 0 0;
+    }
+  }
+  @media (max-width: 740px) {
+    .directory-grid {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .produce-row summary {
+      grid-template-columns: 46px minmax(0, 1fr) auto;
+      padding-block: 14px;
+    }
+    .product {
+      display: contents;
+    }
+    .thumbnail {
+      grid-area: 1 / 1 / 4 / 2;
+      width: 46px;
+      height: 46px;
+      align-self: start;
+    }
+    .description {
+      display: none;
+    }
+    .edit {
+      grid-area: 1 / 3;
+    }
+    .grower,
+    .product-meta {
+      grid-column: 2 / -1;
+    }
+    .product-meta {
+      display: flex;
+      align-items: center;
+      color: var(--muted);
+      gap: 8px;
+      span + span::before {
+        content: '·';
+        margin-right: 8px;
+      }
+    }
+  }
+  @media (max-width: 530px) {
+    .toolbar [role='search'],
+    fieldset {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .image-picker {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+    .image-frame {
+      width: 100%;
+      height: 150px;
+      img {
+        object-fit: contain;
+        min-height: 0;
+      }
+    }
+  }
+}

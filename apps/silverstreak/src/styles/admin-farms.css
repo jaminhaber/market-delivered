@@ -1,0 +1,114 @@
+.admin-directory.farm-directory {
+  .farm-views {
+    display: flex;
+    flex-wrap: wrap;
+    gap: inherit;
+  }
+  .directory-grid {
+    grid-template-columns: minmax(0, 2.1fr) 1.4fr 1fr 1fr 100px;
+  }
+  .farm-row {
+    scroll-margin-top: 12px;
+  }
+  .farm-phone {
+    color: var(--muted);
+  }
+  .state[data-state='active'] {
+    color: var(--leaf);
+  }
+  .editor {
+    grid-template-columns: minmax(0, 1fr) 265px;
+  }
+  .farm-form,
+  .farm-tools {
+    display: grid;
+    align-content: start;
+    gap: 14px;
+    h2 {
+      font-size: 18px;
+      margin: 0;
+    }
+    p {
+      margin: 0;
+    }
+  }
+  .farm-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    > :not(label),
+    .notes {
+      grid-column: 1 / -1;
+    }
+    textarea {
+      resize: vertical;
+    }
+    p {
+      margin-top: -8px;
+      font-size: 14px;
+    }
+    &:has(option[value='active']:checked) .status-tip {
+      display: none;
+    }
+    .status-tip {
+      color: #863a23;
+    }
+  }
+  .farm-tools {
+    border-left: 1px solid var(--rule);
+    padding-left: 24px;
+    justify-items: start;
+    gap: 2px;
+    h2:not(:first-child) {
+      margin-top: 16px;
+    }
+    p {
+      margin-top: 8px;
+    }
+  }
+  @media (max-width: 900px) {
+    .editor {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .farm-tools {
+      border: none;
+      border-top: 1px solid var(--rule);
+      padding: 16px 0 0;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0 18px;
+      h2 {
+        flex-basis: 100%;
+      }
+    }
+  }
+  @media (max-width: 740px) {
+    .directory-grid {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .farm-row summary {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      padding-block: 14px;
+    }
+    .identity {
+      grid-column: 1 / 3;
+    }
+    .edit {
+      grid-area: 1 / 3;
+    }
+    .farm-phone {
+      grid-column: 1 / -1;
+    }
+    .state {
+      grid-area: 3 / 1;
+    }
+    .listings {
+      grid-area: 3 / 2 / 4 / -1;
+      color: var(--muted);
+    }
+  }
+  @media (max-width: 550px) {
+    .farm-form {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}

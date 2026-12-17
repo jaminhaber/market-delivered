@@ -1,4 +1,5 @@
 ---
+import AdminEditLabel from './AdminEditLabel.astro';
 import {
   driverStatuses,
   type Member,
@@ -78,7 +79,7 @@ if (!isSelf) {
 }
 ---
 
-<details class="user-row" name="edit-user" open={open}>
+<details class="directory-row user-row" name="edit-user" open={open}>
   <summary
     class="directory-grid"
     aria-label={`Edit ${name} (${email})`}
@@ -110,25 +111,7 @@ if (!isSelf) {
     ) : (
       <span class="no-driver">—</span>
     )}
-    <span class="edit">
-      <span>Edit</span>
-      <span>Close</span>
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 16 16"
-        fill="none"
-        aria-hidden="true"
-      >
-        <path
-          d="m3 6 5 5 5-5"
-          stroke="currentColor"
-          stroke-width="1.7"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
-    </span>
+    <AdminEditLabel />
   </summary>
   <div class="editor">
     <form

@@ -1,77 +1,227 @@
 ---
-import Button from './Button.astro';
 import AdminProduceImage from './AdminProduceImage.astro';
-import type { marketApi } from '../server/market';
-type Api = ReturnType<typeof marketApi>;
-type Produce = Awaited<ReturnType<Api['produce']['list']['query']>>[number];
-type Farm = Awaited<ReturnType<Api['farms']['list']['query']>>[number];
+import {
+  categories,
+  units,
+  type Farm,
+  type Listing,
+  type ProduceDraft,
+} from '../server/admin-produce';
+
 interface Props {
-  item?: Produce;
+  item?: Listing;
   farms: Farm[];
+  draft?: ProduceDraft;
+  action: string;
+  defaultCategory?: Listing['category'];
+  defaultFarm?: string;
 }
-const { item, farms } = Astro.props;
+const { item, farms, draft, action, defaultCategory, defaultFarm } =
+  Astro.props;
+const locked = item?.hasInventory;
+const activeFarms = farms.filter((farm) => farm.active);
+const editable = activeFarms.length > 0 && !(locked && !item?.farmActive);
+const farmId = locked
+  ? item.farm.id
+  : (draft?.farmId ?? item?.farm.id ?? defaultFarm);
+const unit = locked ? item.unit : (draft?.unit ?? item?.unit);
 ---
 
 <form
   method="post"
-  class="shop-form admin-edit-form"
+  action={action}
+  class="listing-form"
   aria-label={item ? `Edit ${item.name}` : 'Add produce'}
 >
   <input type="hidden" name="intent" value="produce" />
-  {item && <input type="hidden" name="id" value={item.id} />}
-  <label>
-    Produce name
-    <input
-      name="name"
-      required
-      minlength="2"
-      maxlength="150"
-      value={item?.name || ''}
-    />
-  </label>
-  <label>
-    Description
-    <textarea
-      name="description"
-      maxlength="500"
-    >{item?.description || ''}</textarea>
-  </label>
-  <label>
-    Farm
-    <select aria-label="Farm" name="farmId" required>
-      {farms
-        .filter((farm) => farm.active || farm.id === item?.farm.id)
-        .map((farm) => (
-          <option value={farm.id} selected={farm.id === item?.farm.id}>
-            {farm.name}
-            {!farm.active && ' (inactive)'}
+  {item && (
+    <>
+      <input type="hidden" name="id" value={item.id} />
+      <input type="hidden" name="expectedUpdatedAt" value={item.updatedAt} />
+    </>
+  )}
+  <h2>{item ? 'Listing details' : 'New listing'}</h2>
+  {!editable ? (
+    <p>
+      Reactivate this farm in{' '}
+      <a
+        class="plain"
+        href={
+          item
+            ? `/admin/farms?farmId=${item.farm.id}#admin-heading`
+            : '/admin/farms'
+        }
+      >
+        Farms
+      </a>{' '}
+      before editing the listing.
+    </p>
+  ) : (
+    item &&
+    !item.farmActive && (
+      <p>
+        Select an active farm or{' '}
+        <a href={`/admin/farms?farmId=${item.farm.id}#admin-heading`}>
+          reactivate this farm
+        </a>{' '}
+        before saving.
+      </p>
+    )
+  )}
+  <fieldset disabled={!editable}>
+    <label>
+      Produce name
+      <input
+        name="name"
+        required
+        minlength="2"
+        maxlength="150"
+        value={draft?.name ?? item?.name ?? ''}
+      />
+    </label>
+    <label>
+      Farm
+      <select aria-label="Farm" name="farmId" required disabled={locked}>
+        {!locked && <option value="">Choose a farm</option>}
+        {farms
+          .filter((farm) => farm.active || farm.id === item?.farm.id)
+          .map((farm) => (
+            <option
+              value={farm.id}
+              selected={farm.id === farmId}
+              disabled={!farm.active}
+            >
+              {farm.name}
+              {!farm.active && ' (inactive)'}
+            </option>
+          ))}
+      </select>
+    </label>
+    <label>
+      Category
+      <select aria-label="Category" name="category">
+        {categories.map((value) => (
+          <option
+            selected={
+              value === (draft?.category ?? item?.category ?? defaultCategory)
+            }
+          >
+            {value}
           </option>
         ))}
-    </select>
-  </label>
-  <label>
-    Category
-    <select aria-label="Category" name="category">
-      {['Vegetables', 'Fruit', 'Herbs'].map((category) => (
-        <option selected={category === item?.category}>{category}</option>
-      ))}
-    </select>
-  </label>
-  <label>
-    Sale unit
-    <select aria-label="Sale unit" name="unit">
-      {['lb', 'bunch', 'basket', 'each'].map((unit) => (
-        <option selected={unit === item?.unit}>{unit}</option>
-      ))}
-    </select>
-  </label>
-  <Button disabled={!farms.some((farm) => farm.active)}>
-    {item ? 'Save produce' : 'Add produce'}
-  </Button>
+      </select>
+    </label>
+    <label>
+      Sale unit
+      <select aria-label="Sale unit" name="unit" disabled={locked}>
+        {units.map((value) => (
+          <option selected={value === unit}>{value}</option>
+        ))}
+      </select>
+    </label>
+    {locked && (
+      <>
+        <input type="hidden" name="farmId" value={item.farm.id} />
+        <input type="hidden" name="unit" value={item.unit} />
+        <p class="lock-note">
+          Inventory locks the farm and sale unit. Create a new listing to change
+          them.
+        </p>
+      </>
+    )}
+    <label class="listing-description">
+      Description
+      <textarea
+        name="description"
+        rows="3"
+        maxlength="500"
+      >{draft?.description ?? item?.description ?? ''}</textarea>
+    </label>
+  </fieldset>
+  <div class="actions">
+    <button class="primary" disabled={!editable}>
+      {item ? 'Save produce' : 'Add produce'}
+    </button>
+    {item ? (
+      <button class="plain" type="reset">
+        Cancel
+      </button>
+    ) : (
+      <a class="plain" href={action} data-cancel>
+        Cancel
+      </a>
+    )}
+    {item && activeFarms.length > 0 && (
+      <button type="button" class="plain" data-duplicate hidden>
+        Duplicate
+      </button>
+    )}
+  </div>
+  {item ? (
+    <p>
+      Set prices and stock by market date in{' '}
+      <a href={`/admin/inventory?produceId=${item.id}`}>Inventory</a>.
+    </p>
+  ) : (
+    <p>Save the listing to add an image here or set prices in Inventory.</p>
+  )}
 </form>
 
-{item ? (
+{item && (
   <AdminProduceImage produceId={item.id} name={item.name} image={item.image} />
-) : (
-  <p>Save the produce listing first, then add its image.</p>
 )}
+
+<script>
+  const create = document.querySelector<HTMLFormElement>('#add-produce form');
+  for (const row of document.querySelectorAll<HTMLDetailsElement>(
+    '.produce-row',
+  )) {
+    const form = row.querySelector<HTMLFormElement>('.listing-form')!;
+    const image = row.querySelector<HTMLFormElement>('[data-produce-image]')!;
+    const duplicate = row.querySelector<HTMLButtonElement>('[data-duplicate]');
+    form.addEventListener('reset', () => {
+      row.open = false;
+      row.querySelector('summary')?.focus();
+    });
+    form.addEventListener('submit', (event) => {
+      if (image.getAttribute('aria-busy') === 'true') {
+        event.preventDefault();
+        image.scrollIntoView({ block: 'nearest' });
+      } else if (
+        image.matches('[data-unsaved]') &&
+        !window.confirm('Save the listing and discard unsaved image changes?')
+      ) {
+        event.preventDefault();
+      }
+    });
+    if (duplicate && create) {
+      duplicate.hidden = false;
+      duplicate.addEventListener('click', () => {
+        if (create.closest('[hidden]'))
+          document
+            .querySelector<HTMLAnchorElement>('.directory-trigger')
+            ?.click();
+        else if (
+          !window.confirm(
+            'Replace the new listing draft with a copy of these details?',
+          )
+        )
+          return;
+        for (const field of create.querySelectorAll<
+          HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+        >('input:not([type=hidden]), select, textarea')) {
+          const original = form.querySelector<
+            HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+          >(`[name="${field.name}"]`)!;
+          field.value = original.value;
+          if (field instanceof HTMLSelectElement && field.selectedIndex === -1)
+            field.value = '';
+        }
+        const name = create.querySelector<HTMLInputElement>('[name=name]')!;
+        name.focus();
+        name.select();
+        create.scrollIntoView({ block: 'center' });
+      });
+    }
+  }
+</script>

@@ -1,3 +1,4 @@
+import { directoryPage, directoryUrl } from './admin-directory';
 import { adminForm, type AdminApi } from './admin';
 
 type Admin = AdminApi['admin'];
@@ -50,15 +51,7 @@ function key<T extends object>(options: T, value: string | null) {
 export function directoryFilters(params: URLSearchParams) {
   const view = key(views, params.get('view')) ?? 'all';
   const search = params.get('q')?.trim().slice(0, 254) || '';
-  const limit = 25;
-  const requestedPage = Number(params.get('page'));
-  const page =
-    Number.isInteger(requestedPage) &&
-    requestedPage > 0 &&
-    (requestedPage - 1) * limit <= 1_000_000
-      ? requestedPage
-      : 1;
-  const offset = (page - 1) * limit;
+  const { page, limit, offset } = directoryPage(params);
   const driverStatus =
     view === 'drivers' ? key(driverStatuses, params.get('status')) : undefined;
   const invitationStatus =
@@ -71,14 +64,7 @@ export function directoryFilters(params: URLSearchParams) {
   if (search) query.set('q', search);
   if (status) query.set('status', status);
   if (offset) query.set('page', String(page));
-  function url(changes: Record<string, string> = {}) {
-    const next = new URLSearchParams(query);
-    for (const [key, value] of Object.entries(changes)) {
-      if (value) next.set(key, value);
-      else next.delete(key);
-    }
-    return '/admin/users' + (next.size ? '?' + next : '') + '#admin-heading';
-  }
+  const url = directoryUrl('/admin/users', query);
   return {
     view,
     search,

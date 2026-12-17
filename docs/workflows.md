@@ -37,8 +37,45 @@ including for drivers and administrators. Staff notes, driver contact details,
 purchase costs and internal events stay out of personal history. Network-wide
 `orders.list` requires administrator access. Omitting `statuses` or passing `[]`
 returns all statuses. Filtering happens in SQL before pagination. **Show cancelled
-orders** is preserved when paging. Jobs show failures and runs with changes by
-default. **Include empty runs** also shows older zero-impact entries.
+orders** is preserved when paging.
+
+In **Orders** (`/admin/orders`), choose a market date or search by customer,
+order ID, phone or delivery address. **Needs attention** groups failed
+deliveries and unavailable orders. Expand an order to see item shortages,
+delivery details, history and the driver assignment. An order that has
+progressed beyond the claim stage needs a replacement driver for a handoff.
+
+In **Markets** (`/admin/markets`), expand a market to edit its address, review
+upcoming dates or change weekly hours. The time zone locks after the first
+date is created. Choose an existing weekday to edit its saved hours, or
+**Add weekly hours** for a new day. Dates with orders keep their hours and
+fees. Pausing a schedule preserves existing dates. Each upcoming date links
+directly to its orders and inventory.
+
+In **Inventory** (`/admin/inventory`), select a market date and search by item
+or farm. Total quantity includes reservations. **Hidden** includes stock from
+inactive farms. Saving changes applies to the selected date unless you choose
+**Use these defaults for future dates**. Repeating preserves later custom
+overrides. Inventory becomes read-only at the ordering cutoff.
+
+**Jobs** (`/admin/jobs`) shows failures and runs with changes by default.
+Filter by job or failure, then open a row to review counts and errors.
+**Include empty runs** also shows older zero-impact entries. **Run scheduling
+job** reports how many dates it created, even when no new history entry is
+needed.
+
+In **Farms** (`/admin/farms`), search by name, location or phone. Use **No
+produce** or **Missing phone** to find farms that need attention. Expand a row
+to edit the farm, call the grower, or view and add produce. Drivers assigned
+to orders see the farm's phone and notes while shopping. Deactivating a farm
+hides its produce from shoppers and preserves existing orders and inventory.
+
+In **Produce** (`/admin/produce`), search by produce or farm name, filter by
+farm or category, or choose **Missing images**. Expand a listing to edit its
+details, preview a photo and save the image separately. Existing inventory or
+a recurring inventory template locks the farm and sale unit. **Duplicate**
+copies the listing details into a new draft without its image, prices or stock.
+Follow **Inventory** from a listing to set prices and stock for a market date.
 
 In **Users** (`/admin/users`), search by name, email, phone or vehicle. Expand a
 row to update contact numbers and the driver's vehicle, or grant and remove

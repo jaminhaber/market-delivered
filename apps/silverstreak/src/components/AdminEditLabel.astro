@@ -1,0 +1,26 @@
+---
+interface Props {
+  label?: string;
+}
+const { label = 'Edit' } = Astro.props;
+---
+
+<span class="edit">
+  <span>{label}</span>
+  <span>Close</span>
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 16 16"
+    fill="none"
+    aria-hidden="true"
+  >
+    <path
+      d="m3 6 5 5 5-5"
+      stroke="currentColor"
+      stroke-width="1.7"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+  </svg>
+</span>

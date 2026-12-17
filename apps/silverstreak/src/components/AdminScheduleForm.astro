@@ -1,0 +1,204 @@
+---
+import {
+  clockTime,
+  days,
+  timeLabel,
+  type Market,
+  type Hours,
+} from '../server/admin-markets';
+import { shortDate, type Draft } from '../server/admin-workspace';
+import { money } from '../server/market';
+interface Props {
+  market: Market;
+  hours?: Hours;
+  weekdays?: number[];
+  open: boolean;
+  draft?: Draft;
+  action: string;
+}
+const { market, hours, weekdays, open, draft, action } = Astro.props;
+const schedule = hours?.schedule;
+const day = schedule && days[schedule.weekday];
+const label = day
+  ? `${day} hours for ${market.name}`
+  : `Add weekly hours for ${market.name}`;
+---
+
+<details class="schedule" {open} name={`hours-${market.id}`}>
+  <summary>
+    {schedule ? (
+      <>
+        <strong>{day}</strong>
+        <span>
+          {timeLabel(schedule.opensMinute)} – {timeLabel(schedule.closesMinute)}
+        </span>
+        <span>{money(schedule.deliveryFeeCents)} delivery</span>
+        <span class="state" data-state={schedule.active ? 'good' : ''}>
+          {schedule.active ? 'Active' : 'Paused'}
+        </span>
+      </>
+    ) : (
+      <strong>Add weekly hours</strong>
+    )}
+  </summary>
+  <form
+    class="compact-form"
+    method="post"
+    {action}
+    aria-label={label}
+    data-close-on-reset
+  >
+    <input type="hidden" name="intent" value="schedule" />
+    <input type="hidden" name="marketId" value={market.id} />
+    {hours && (
+      <input type="hidden" name="expectedVersion" value={hours.version} />
+    )}
+    <div class="form-grid">
+      {schedule ? (
+        <input type="hidden" name="weekday" value={schedule.weekday} />
+      ) : (
+        <label>
+          Weekday
+          <select name="weekday" aria-label="Weekday">
+            {weekdays?.map((i) => (
+              <option value={i} selected={String(i) === draft?.('weekday')}>
+                {days[i]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label>
+        Opens
+        <input
+          type="time"
+          name="opens"
+          value={draft?.('opens') ?? clockTime(schedule?.opensMinute ?? 540)}
+          required
+        />
+      </label>
+      <label>
+        Closes
+        <input
+          type="time"
+          name="closes"
+          value={draft?.('closes') ?? clockTime(schedule?.closesMinute ?? 780)}
+          required
+        />
+      </label>
+    </div>
+    <div class="form-grid">
+      <label>
+        Cutoff before opening (hours)
+        <input
+          type="number"
+          name="cutoffHours"
+          min="0"
+          max="168"
+          step="any"
+          value={
+            draft?.('cutoffHours') ?? (schedule?.cutoffMinutes ?? 720) / 60
+          }
+          required
+        />
+      </label>
+      <label>
+        Delivery fee ($)
+        <input
+          type="number"
+          name="fee"
+          min="0"
+          max="1000"
+          step="0.01"
+          value={
+            draft?.('fee') ??
+            ((schedule?.deliveryFeeCents ?? 500) / 100).toFixed(2)
+          }
+          required
+        />
+      </label>
+    </div>
+    <div class="form-grid">
+      <label>
+        Delivery starts after opening (min)
+        <input
+          type="number"
+          name="delay"
+          min="0"
+          max="1439"
+          step="1"
+          value={draft?.('delay') ?? schedule?.deliveryDelayMinutes ?? 0}
+          required
+        />
+      </label>
+      <label>
+        Delivery window (hours)
+        <input
+          type="number"
+          name="deliveryHours"
+          min="0.016666666666666666"
+          max="24"
+          step="any"
+          value={
+            draft?.('deliveryHours') ??
+            (schedule?.deliveryDurationMinutes ?? 240) / 60
+          }
+          required
+        />
+      </label>
+    </div>
+    <div class="actions">
+      <label class="check">
+        <input
+          type="checkbox"
+          name="active"
+          checked={draft ? !!draft('active') : (schedule?.active ?? true)}
+        />
+        Active schedule
+      </label>
+      <label class="check">
+        <input
+          type="checkbox"
+          name="skipThanksgiving"
+          checked={
+            draft ? !!draft('skipThanksgiving') : schedule?.skipThanksgiving
+          }
+        />
+        Skip Thanksgiving
+      </label>
+    </div>
+    <p class="hint">
+      Times use {market.timezone}. Pausing stops new dates and keeps existing
+      dates.
+    </p>
+    {hours && hours.dates.length > 0 && (
+      <div class="date-preview">
+        <strong>Open dates</strong>
+        {hours.dates.map((date) => (
+          <p>
+            {shortDate(date.startsAt, market.timezone)} ·{' '}
+            {date.hasOrders
+              ? 'Orders placed, hours and fee stay fixed'
+              : 'Eligible for updated hours'}
+          </p>
+        ))}
+        <p class="hint">
+          Only active schedules update dates. A date keeps its hours if the new
+          cutoff has passed. Cancelled dates stay cancelled.
+        </p>
+      </div>
+    )}
+    <div class="actions">
+      <button class="primary">Save weekly hours</button>
+      {draft ? (
+        <a href={action} class="plain">
+          Cancel
+        </a>
+      ) : (
+        <button class="plain" type="reset">
+          Cancel
+        </button>
+      )}
+    </div>
+  </form>
+</details>

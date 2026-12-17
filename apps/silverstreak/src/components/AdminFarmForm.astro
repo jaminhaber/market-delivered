@@ -1,22 +1,37 @@
 ---
-import Button from './Button.astro';
-import type { marketApi } from '../server/market';
-type Farm = Awaited<
-  ReturnType<ReturnType<typeof marketApi>['farms']['list']['query']>
->[number];
+import type { Farm, FarmDraft } from '../server/admin-farms';
+
 interface Props {
   farm?: Farm;
+  action: string;
+  draft?: FarmDraft;
 }
-const { farm } = Astro.props;
+const { farm, action, draft } = Astro.props;
+const values = draft ?? farm;
+const active = values?.active ?? true;
+const key = farm?.id ?? 'new';
+const phone = farm?.contactPhone ?? '';
+const dial =
+  /^[+]?[(\d][\d() .-]+$/.test(phone) && phone.replace(/\D/g, '').length >= 7
+    ? phone.replace(/[^\d+]/g, '')
+    : '';
 ---
 
 <form
   method="post"
-  class="shop-form admin-edit-form"
+  action={action}
+  class="farm-form"
   aria-label={farm ? `Edit ${farm.name}` : 'Add farm'}
+  data-active={farm && String(farm.active)}
 >
   <input type="hidden" name="intent" value="farm" />
-  {farm && <input type="hidden" name="id" value={farm.id} />}
+  {farm && (
+    <>
+      <input type="hidden" name="id" value={farm.id} />
+      <input type="hidden" name="expectedVersion" value={farm.version} />
+    </>
+  )}
+  <h2>{farm ? 'Farm details' : 'New farm'}</h2>
   <label>
     Farm name
     <input
@@ -24,7 +39,7 @@ const { farm } = Astro.props;
       required
       minlength="2"
       maxlength="150"
-      value={farm?.name || ''}
+      value={values?.name ?? ''}
     />
   </label>
   <label>
@@ -34,7 +49,7 @@ const { farm } = Astro.props;
       required
       minlength="2"
       maxlength="500"
-      value={farm?.location || ''}
+      value={values?.location ?? ''}
     />
   </label>
   <label>
@@ -43,15 +58,105 @@ const { farm } = Astro.props;
       name="contactPhone"
       type="tel"
       maxlength="30"
-      value={farm?.contactPhone || ''}
+      value={values?.contactPhone ?? ''}
+      aria-describedby={`driver-tip-${key}`}
     />
   </label>
   <label>
-    Notes<textarea name="notes" maxlength="1000">{farm?.notes || ''}</textarea>
+    Farm status
+    <select
+      name="status"
+      aria-label="Farm status"
+      aria-describedby={`status-tip-${key}`}
+    >
+      <option value="active" selected={active}>
+        Active
+      </option>
+      <option value="inactive" selected={!active}>
+        Inactive
+      </option>
+    </select>
   </label>
-  <label class="admin-checkbox">
-    <input type="checkbox" name="active" checked={farm?.active ?? true} />
-    Active farm
+  <p id={`status-tip-${key}`} class="status-tip">
+    Inactive farms are hidden from shoppers. Existing orders and inventory are
+    kept.
+  </p>
+  <label class="notes">
+    Notes
+    <textarea
+      name="notes"
+      rows="3"
+      maxlength="1000"
+      aria-describedby={`driver-tip-${key}`}
+    >{values?.notes ?? ''}</textarea>
   </label>
-  <Button>{farm ? 'Save farm' : 'Add farm'}</Button>
+  <p id={`driver-tip-${key}`}>
+    Assigned drivers can see this phone number and these notes.
+  </p>
+  <div class="actions">
+    <button class="primary">{farm ? 'Save farm' : 'Add farm'}</button>
+    {farm && !draft ? (
+      <button type="reset" class="plain">
+        Cancel
+      </button>
+    ) : (
+      <a class="plain" href={action} data-cancel={draft ? undefined : ''}>
+        Cancel
+      </a>
+    )}
+  </div>
 </form>
+{farm && (
+  <div class="farm-tools">
+    <h2>Produce</h2>
+    {farm.produceCount ? (
+      <a class="plain" href={`/admin/produce?farmId=${farm.id}#admin-heading`}>
+        View {farm.produceCount}{' '}
+        {farm.produceCount === 1 ? 'listing' : 'listings'}
+      </a>
+    ) : (
+      <p>No produce yet.</p>
+    )}
+    {farm.active ? (
+      <a
+        class="plain"
+        href={`/admin/produce?farmId=${farm.id}&add=1#admin-heading`}
+      >
+        Add produce
+      </a>
+    ) : (
+      <p>Reactivate this farm to add produce.</p>
+    )}
+    {dial && (
+      <>
+        <h2>Contact</h2>
+        <a class="plain" href={`tel:${dial}`}>
+          Call {phone}
+        </a>
+      </>
+    )}
+  </div>
+)}
+<script>
+  for (const form of document.querySelectorAll<HTMLFormElement>(
+    '.farm-row .farm-form',
+  )) {
+    const row = form.closest('details')!;
+    const status = form.querySelector<HTMLSelectElement>('[name=status]')!;
+    form.addEventListener('reset', () => {
+      row.open = false;
+      row.querySelector('summary')?.focus();
+    });
+    form.addEventListener('submit', (event) => {
+      const active = status.value === 'active';
+      if (active === (form.dataset.active === 'true')) return;
+      const name = form
+        .querySelector<HTMLInputElement>('[name=name]')!
+        .value.trim();
+      const message = active
+        ? `Reactivate ${name}? Shoppers will see available produce again.`
+        : `Deactivate ${name}? Its produce will be hidden from shoppers. Existing orders and inventory will be kept.`;
+      if (!window.confirm(message)) event.preventDefault();
+    });
+  }
+</script>

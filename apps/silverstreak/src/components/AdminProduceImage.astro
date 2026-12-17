@@ -1,5 +1,4 @@
 ---
-import Button from './Button.astro';
 interface Props {
   produceId: string;
   name: string;
@@ -9,42 +8,52 @@ const { produceId, name, image } = Astro.props;
 ---
 
 <form
-  class="shop-form admin-edit-form produce-image-form"
+  class="produce-image-form"
   data-produce-image
   data-produce-id={produceId}
   data-asset-id={image?.id || ''}
   aria-label={`Image for ${name}`}
 >
-  <h3>Produce image</h3>
-  <img
-    src={image?.thumbnail}
-    alt={image?.altText || name}
-    width="160"
-    height="160"
-    hidden={!image}
-    data-image-preview
-  />
-  <label>
-    Image file
-    <input
-      type="file"
-      name="image"
-      accept="image/jpeg,image/png,image/webp,image/avif"
-    />
-  </label>
-  <p>
-    JPEG, PNG, WebP, or AVIF, up to 10 MB. A replacement appears after its
-    upload succeeds.
-  </p>
+  <h2>Produce image</h2>
+  <div class="image-picker">
+    <div class="image-frame">
+      <img
+        src={image?.thumbnail}
+        alt={image?.altText || name}
+        width="96"
+        height="96"
+        loading="lazy"
+        hidden={!image}
+        data-image-preview
+      />
+      <span>No image</span>
+    </div>
+    <div>
+      <label>
+        Image file
+        <input
+          type="file"
+          name="image"
+          accept="image/jpeg,image/png,image/webp,image/avif"
+        />
+      </label>
+      <p>JPEG, PNG, WebP or AVIF up to 10 MB.</p>
+    </div>
+  </div>
   <label>
     Image description (alt text)
     <input name="altText" maxlength="500" value={image?.altText || ''} />
   </label>
-  <div class="shop-links">
-    <Button type="submit">Save image</Button>
+  <div class="actions">
+    <button class="primary" type="submit">
+      Save image
+    </button>
+    <button class="plain" type="button" data-reset-image hidden>
+      Discard
+    </button>
     <button
       type="button"
-      class="quiet-button"
+      class="plain danger"
       data-remove-image
       hidden={!image}
     >
@@ -75,8 +84,56 @@ const { produceId, name, image } = Astro.props;
     )!;
     let uploadedId: string | undefined;
     let busy = false;
-    picker.addEventListener('change', () => {
+    const thumbnail = form
+      .closest('.produce-row')!
+      .querySelector<HTMLImageElement>('[data-thumbnail]')!;
+    const reset = form.querySelector<HTMLButtonElement>('[data-reset-image]')!;
+    let localUrl: string | undefined;
+    let description = preview.alt;
+    const validFile = (file: File) =>
+      ['image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(
+        file.type,
+      ) &&
+      file.size > 0 &&
+      file.size <= 10_000_000;
+    function changed() {
+      reset.hidden = !picker.files?.length && alt.value === alt.defaultValue;
+      form.toggleAttribute('data-unsaved', !reset.hidden);
+      status.textContent = '';
+      status.setAttribute('role', 'status');
+    }
+    function restore() {
+      if (localUrl) URL.revokeObjectURL(localUrl);
+      localUrl = undefined;
       uploadedId = undefined;
+      preview.hidden = thumbnail.hidden;
+      preview.alt = description;
+      if (thumbnail.hidden) preview.removeAttribute('src');
+      else preview.src = thumbnail.src;
+    }
+    function resetDraft() {
+      picker.value = '';
+      alt.value = alt.defaultValue;
+      restore();
+      changed();
+    }
+    reset.addEventListener('click', resetDraft);
+    alt.addEventListener('input', changed);
+    picker.addEventListener('change', () => {
+      restore();
+      changed();
+      const file = picker.files?.[0];
+      if (!file) return;
+      if (!validFile(file)) {
+        failure(
+          new Error('Choose a JPEG, PNG, WebP, or AVIF image up to 10 MB.'),
+        );
+        return;
+      }
+      localUrl = URL.createObjectURL(file);
+      preview.src = localUrl;
+      preview.alt = 'Selected image preview';
+      preview.hidden = false;
     });
     function pending(value: boolean) {
       busy = value;
@@ -102,13 +159,7 @@ const { produceId, name, image } = Astro.props;
         const file = picker.files?.[0];
         let asset;
         if (file) {
-          if (
-            !['image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(
-              file.type,
-            ) ||
-            file.size > 10_000_000 ||
-            !file.size
-          )
+          if (!validFile(file))
             throw new Error(
               'Choose a JPEG, PNG, WebP, or AVIF image up to 10 MB.',
             );
@@ -142,13 +193,14 @@ const { produceId, name, image } = Astro.props;
         } else throw new Error('Choose an image first.');
         form.dataset.assetId = asset.id;
         if (asset.image) {
-          preview.src = asset.image.thumbnail;
-          preview.alt = asset.altText;
-          preview.hidden = false;
+          thumbnail.src = asset.image.thumbnail;
+          thumbnail.hidden = false;
+          thumbnail.parentElement?.removeAttribute('title');
         }
+        description = asset.altText;
+        alt.defaultValue = asset.altText;
         remove.hidden = false;
-        picker.value = '';
-        uploadedId = undefined;
+        resetDraft();
         status.textContent = 'Image saved.';
       } catch (error) {
         failure(error);
@@ -165,14 +217,17 @@ const { produceId, name, image } = Astro.props;
         return;
       pending(true);
       try {
+        status.setAttribute('role', 'status');
+        status.textContent = 'Removing image…';
         await api.assets.delete.mutate({ id: form.dataset.assetId });
         form.dataset.assetId = '';
-        preview.hidden = true;
-        preview.removeAttribute('src');
+        thumbnail.hidden = true;
+        thumbnail.removeAttribute('src');
+        thumbnail.parentElement?.setAttribute('title', 'No image');
+        description = '';
+        alt.defaultValue = '';
         remove.hidden = true;
-        picker.value = '';
-        uploadedId = undefined;
-        status.setAttribute('role', 'status');
+        resetDraft();
         status.textContent = 'Image removed.';
       } catch (error) {
         failure(error);
@@ -182,18 +237,3 @@ const { produceId, name, image } = Astro.props;
     });
   }
 </script>
-
-<style>
-  .produce-image-form {
-    border-top: 1px solid var(--line, #d4d4c8);
-    margin-top: 1.5rem;
-    padding-top: 1rem;
-  }
-  img {
-    object-fit: cover;
-    border-radius: 6px;
-  }
-  [hidden] {
-    display: none;
-  }
-</style>

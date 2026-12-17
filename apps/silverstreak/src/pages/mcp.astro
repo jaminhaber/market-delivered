@@ -1,6 +1,5 @@
 ---
-import Site from '../layouts/Site.astro';
-import AdminNav from '../components/AdminNav.astro';
+import AdminLayout from '../layouts/AdminLayout.astro';
 import McpInstructionBlocks from '../components/McpInstructionBlocks.astro';
 import {
   listProviders,
@@ -9,27 +8,19 @@ import {
   type ProviderId,
   type InterfaceId,
 } from '@market/mcp-instructions';
-import { marketApi, messageFor } from '../server/market';
-Astro.response.headers.set('Cache-Control', 'no-store');
-let error = '';
+import { adminRequest } from '../server/admin';
+import { messageFor } from '../server/market';
+const admin = await adminRequest(Astro);
+if (admin.response) return admin.response;
+let error = admin.error;
 let connection: { url: string; connectUrl: string } | null = null;
 try {
-  const api = marketApi(Astro);
-  const me = await api.me.query();
-  if (!me) return Astro.redirect('/account', 303);
-  if (!me.admin) {
-    Astro.response.status = 403;
-    throw new Error(
-      'Administrator access is required to connect an assistant.',
-    );
-  }
-  connection = await api.assistantConnection.query();
+  if (admin.api) connection = await admin.api.assistantConnection.query();
 } catch (problem) {
   error = messageFor(problem);
 }
-const providers = listProviders();
-const selected = Astro.url.searchParams.get('provider');
-const provider: ProviderId = selected === 'claude' ? 'claude' : 'chatgpt';
+const provider: ProviderId =
+  Astro.url.searchParams.get('provider') === 'claude' ? 'claude' : 'chatgpt';
 const surface: InterfaceId =
   Astro.url.searchParams.get('interface') === 'terminal'
     ? 'terminal'
@@ -47,76 +38,125 @@ const setup = connection
   : null;
 ---
 
-<Site title="Connect your assistant — Silverstreak">
-  <section class="shop-page mcp-page">
-    {error && (
-      <p class="shop-notice" role="alert">
-        {error}
-      </p>
-    )}
-    {connection && setup && (
-      <>
-        <AdminNav />
-        <section class="mcp-setup">
-          <h1 class="admin-title">Connect your assistant</h1>
-          <p>
-            Connect your assistant to Silverstreak. This connection can manage
-            only Silverstreak, using your current administrator permissions.
-          </p>
-          <form method="get" class="mcp-choices">
-            <label>
-              Which assistant?
-              <select name="provider" id="setup-provider">
-                {providers.map((item) => (
-                  <option value={item.id} selected={provider === item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              How do you use it?
-              <select name="interface" id="setup-surface">
-                {listInterfaces(provider).map((item) => (
-                  <option value={item.id} selected={surface === item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </form>
-          <McpInstructionBlocks blocks={setup.blocks} />
-          <p>
-            <a href={connection.connectUrl}>
-              Manage Silverstreak assistant connections
-            </a>
-          </p>
-        </section>
-      </>
-    )}
-  </section>
-</Site>
-<script>
-  document
-    .querySelectorAll<HTMLSelectElement>('.mcp-choices select')
-    .forEach((select) =>
-      select.addEventListener('change', () => select.form?.requestSubmit()),
-    );
-  document
-    .querySelectorAll<HTMLButtonElement>('[data-copy-command], [data-copy-url]')
-    .forEach((button) =>
-      button.addEventListener('click', async () => {
-        const block = button.closest('.mcp-command');
-        const text =
-          button.dataset.copyUrl || block?.querySelector('code')?.textContent;
-        const status = block?.querySelector('span');
-        if (!text || !status) return;
-        try {
-          await navigator.clipboard.writeText(text);
-          status.textContent = 'Copied.';
-        } catch {
-          status.textContent = 'Select the text above and copy it.';
-        }
-      }),
-    );
-</script>
+<AdminLayout title="MCP setup" authorized={admin.authorized} {error}>
+  {connection && setup && (
+    <div class="admin-directory mcp-setup">
+      <div class="detail-stack">
+        <h2>Connect your assistant</h2>
+        <p>
+          Your assistant can manage Silverstreak using your current
+          administrator permissions.
+        </p>
+        <form class="compact-form" method="get" action="/mcp#admin-heading">
+          <label>
+            Which assistant?
+            <select
+              aria-label="Which assistant?"
+              name="provider"
+              id="setup-provider"
+              data-auto-submit
+            >
+              {listProviders().map((item) => (
+                <option value={item.id} selected={provider === item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            How do you use it?
+            <select
+              aria-label="How do you use it?"
+              name="interface"
+              id="setup-surface"
+              data-auto-submit
+            >
+              {listInterfaces(provider).map((item) => (
+                <option value={item.id} selected={surface === item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <noscript>
+            <button class="primary">Show instructions</button>
+          </noscript>
+        </form>
+        <a class="inline-link" href={connection.connectUrl}>
+          Manage Silverstreak assistant connections
+        </a>
+      </div>
+      <section class="detail-stack" aria-label="Setup instructions">
+        <h2>
+          {setup.provider.name} · {setup.interface.name}
+        </h2>
+        <McpInstructionBlocks blocks={setup.blocks} />
+      </section>
+    </div>
+  )}
+</AdminLayout>
+<style is:global>
+  .admin-directory.mcp-setup {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr);
+    align-items: start;
+    border-block: 1px solid var(--rule);
+    gap: 30px;
+    padding: 22px 0;
+    section {
+      border-left: 1px solid var(--rule);
+      padding-left: 30px;
+    }
+    ol {
+      padding-left: 1.5em;
+      margin: 0;
+    }
+    li {
+      padding: 0 0 10px 4px;
+    }
+    li::marker {
+      color: var(--leaf);
+      font-weight: 600;
+    }
+    .mcp-command {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      gap: 10px 14px;
+      min-width: 0;
+    }
+    .mcp-command label {
+      flex: 1 1 280px;
+    }
+    .mcp-command pre {
+      background: var(--wash);
+      border-radius: 6px;
+      padding: 14px;
+      margin: 0;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      min-width: 0;
+      width: 100%;
+      font-size: 14px;
+    }
+    [role='status'] {
+      flex-basis: 100%;
+      font-size: 14px;
+    }
+    [role='status']:empty {
+      display: none;
+    }
+    .inline-link {
+      font-size: 15px;
+    }
+    @media (max-width: 800px) {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 20px;
+      section {
+        border: 0;
+        border-top: 1px solid var(--rule);
+        padding: 20px 0 0;
+      }
+    }
+  }
+</style>
